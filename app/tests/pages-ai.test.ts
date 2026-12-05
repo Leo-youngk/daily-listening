@@ -21,7 +21,7 @@ describe('Cloudflare Pages AI', () => {
   it('reads a local audio payload sent by the app', async () => {
     const run = vi.fn()
       .mockResolvedValueOnce({ segments: [{ start: 0, end: 2, text: 'Hello world.' }] })
-      .mockResolvedValueOnce({ response: '{"zh":["你好，世界。"]}' })
+      .mockResolvedValueOnce({ response: '{"translations":[{"i":0,"zh":"你好，世界。"}]}' })
     const audio = Buffer.alloc(2048, 42).toString('base64')
     const result = await transcribe(makeContext({
       title: 'Test', mimeType: 'audio/wav', audioBase64: `data:audio/wav;base64,${audio}`,

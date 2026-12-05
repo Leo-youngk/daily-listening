@@ -5,7 +5,7 @@
 - `/api/lookup` — 上下文点词判义（优先 Gemini REST / 自动兜底 Workers AI + 本地 ECDICT 分片）
 - `/api/ai/explain-sentence` — 长难句流式语法拆解与意译
 - `/api/ai/extract-vocab` — 英文书章节高价值词汇提取
-- `/api/ai/transcribe-podcast` — 外部播客双语字幕与时间轴生成（Gemini 多模态 / Workers AI Whisper + Llama 3.3 双引擎）
+- `/api/ai/transcribe-podcast` — 外部播客双语字幕与时间轴生成（默认 Workers AI Whisper 识别 + Ling-3.1-flash 中文翻译）
 - `/api/podcasts/search` — 站内播客直搜（Apple Podcasts 目录 + 30 分钟边缘缓存）
 - `/api/podcasts/feed` — Apple Podcasts / RSS / Atom / 直链解析（15 分钟边缘缓存）
 - `/api/podcasts/audio-proxy` — CORS-Safe + Range 206 流式音频代理
@@ -45,8 +45,13 @@
    - **Workers AI**：变量名 `AI`
    - **R2 Bucket**：变量名 `AUDIO` → 指向 `daily-listening-audio`
 
-3. （可选，强烈推荐）在 **Settings → Variables and Secrets** 中添加 Secret：
-   - `GEMINI_API_KEY`：你的 Gemini API Key（配置后长难句拆解、多模态播客转写与查词会自动升级为 Gemini，不配置也能通过 Workers AI 免 Key 开箱运行）
+3. 服务端翻译凭据使用 Pages Secret `LING_API_KEY`，生产和预览环境分别保存。接口 `https://api.ant-ling.com/v1` 和模型 `Ling-3.1-flash` 已内置，使用者无需在应用中配置。不要把密钥放进源码、`vars` 或 `VITE_*` 环境变量。
+   - 字幕翻译关闭深度思考，按最多 24 句 / 6000 字符分批，最多两批并发，按原句编号校验中文。漏句只补译缺失部分，失败后回退 Workers AI。
+   - 完整的 Ling 翻译批次在边缘缓存 7 天，客户端继续保存生成后的字幕。超过 120 句的识别结果也会完整分批翻译。
+   - 音频识别仍使用 Workers AI 绑定 `AI`，单次音频 14 MB 限制仍保留。Ling 是文本翻译模型，不直接接收音频。
+
+   以下 Gemini Secrets 为可选的兼容功能：
+   - `GEMINI_API_KEY`：你的 Gemini API Key（配置后长难句拆解与查词优先使用 Gemini，未配置 Ling 时也支持 Gemini 多模态播客转写，不配置也能通过 Workers AI 免 Key 开箱运行）
    - `GEMINI_MODEL`（可选）：默认 `gemini-2.5-flash`
 
 4. 如果使用仓库自带的 `.github/workflows/deploy.yml` 自动部署，只需在 GitHub 仓库 Secrets 中配置：

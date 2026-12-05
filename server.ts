@@ -13,6 +13,7 @@ import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { searchPodcastDirectory } from './app/src/lib/podcast-directory.ts'
 import { extractYoutubeVideoId, fetchYoutubeEpisode } from './app/functions/_lib/youtube.ts'
+import { translatePodcastSentences } from './app/functions/_lib/podcast-translation.ts'
 import { audioMimeType, base64AudioPayload, base64AudioTooLarge, MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './app/src/lib/podcast-audio.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -724,7 +725,7 @@ app.post('/api/ai/extract-vocab', async (req: Request, res: Response) => {
 })
 
 /**
- * 4. 外部播客自动转写与双语时间轴字幕生成（gemini-3.5-transcribe + gemini-4-hydrogen）
+ * 4. 外部播客自动转写与双语时间轴字幕生成（本地 Gemini ASR + 内置 Ling 翻译）
  */
 app.post('/api/ai/transcribe-podcast', async (req: Request, res: Response) => {
   try {
@@ -807,6 +808,27 @@ app.post('/api/ai/transcribe-podcast', async (req: Request, res: Response) => {
     const effectiveDuration = knownDuration > 0
       ? (partialClip ? Math.min(knownDuration, 600) : knownDuration)
       : Math.max(60, Math.round(rawTranscript.split(/\s+/).length / 2.4))
+
+    if (process.env.LING_API_KEY) {
+      // Parse the recognizer's timestamp markers locally; the translator only receives text.
+      const matches = [...rawTranscript.matchAll(/\[(\d{1,3}):(\d{2})(?:\.(\d+))?\]\s*([\s\S]*?)(?=\[\d{1,3}:\d{2}(?:\.\d+)?\]|$)/g)]
+      const lines = matches.length
+        ? matches.map((match, i) => ({
+          i,
+          start: Number(match[1]) * 60 + Number(match[2]) + Number(`0.${match[3] || 0}`),
+          end: effectiveDuration,
+          en: match[4].trim(),
+        })).filter(line => line.en)
+        : rawTranscript.split(/(?<=[.!?])\s+/).filter(Boolean).map((en, i, all) => ({
+          i, start: effectiveDuration * i / all.length, end: effectiveDuration * (i + 1) / all.length, en,
+        }))
+      for (let i = 0; i < lines.length; i++) {
+        lines[i].end = Math.max(lines[i].start + 0.1, lines[i + 1]?.start ?? effectiveDuration)
+      }
+      const translated = await translatePodcastSentences({ LING_API_KEY: process.env.LING_API_KEY }, lines, { title })
+      res.json({ ...translated, partialClip })
+      return
+    }
 
     const alignRes = await ai.models.generateContent({
       model: TEXT_MODEL,
@@ -900,9 +922,9 @@ app.post('/api/ai/transcribe-podcast', async (req: Request, res: Response) => {
       keywords: (structured?.keywords ?? []).slice(0, 10),
       partialClip,
     })
-  } catch (error) {
-    console.error('transcribe-podcast error', error)
-    res.status(502).json({ error: error instanceof Error ? error.message : 'AI 转写字幕失败，请稍后重试' })
+  } catch {
+    console.warn('Podcast transcription or translation could not complete')
+    res.status(502).json({ error: '音频识别或字幕翻译暂未完成，请稍后重试' })
   }
 })
 

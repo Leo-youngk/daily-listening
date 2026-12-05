@@ -19,6 +19,7 @@ export interface CfEnv {
   ASSETS: AssetsBinding
   GEMINI_API_KEY?: string
   GEMINI_MODEL?: string
+  LING_API_KEY?: string
 }
 
 export interface CfPagesContext {
@@ -114,7 +115,7 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
 }
 
 export async function generateGeminiText(
-  env: CfEnv,
+  env: Pick<CfEnv, 'GEMINI_API_KEY' | 'GEMINI_MODEL'>,
   systemPrompt: string,
   userPrompt: string,
   options?: { maxTokens?: number; jsonMode?: boolean; timeoutMs?: number },
@@ -156,7 +157,7 @@ export async function generateGeminiText(
 
 /** 优先 Gemini，失败后使用 Workers AI。 */
 export async function generateAiText(
-  env: CfEnv,
+  env: Pick<CfEnv, 'AI' | 'GEMINI_API_KEY' | 'GEMINI_MODEL'>,
   systemPrompt: string,
   userPrompt: string,
   options?: { maxTokens?: number; jsonMode?: boolean; skipGemini?: boolean },

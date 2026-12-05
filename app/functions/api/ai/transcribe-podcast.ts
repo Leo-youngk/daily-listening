@@ -1,8 +1,8 @@
 /**
  * Cloudflare Pages Function: POST /api/ai/transcribe-podcast
  * 播客双语字幕与时间轴自动生成：
- * - 若配置 GEMINI_API_KEY：使用 Gemini 多模态一步完成音频听译与中英时间轴对齐
- * - 否则自动使用 Cloudflare Workers AI Whisper (`@cf/openai/whisper-large-v3-turbo`) 转写 + Llama 3.3 双语对齐
+ * - 内置 Ling-3.1-flash：Workers AI Whisper 转写，Ling 分批翻译
+ * - 保留未配置 Ling 时的 Gemini / Workers AI 兼容路径
  */
 import {
   audioMimeType,
@@ -17,10 +17,10 @@ import {
   DEFAULT_GEMINI_MODEL,
   assertPublicHttpUrl,
   extractJsonFromText,
-  generateAiText,
   jsonResp,
   overEdgeRateLimit,
 } from '../../_lib/cf-ai'
+import { translatePodcastSentences } from '../../_lib/podcast-translation'
 
 interface TranscriptResult {
   sentences: Array<{ i: number; start: number; end: number; en: string; zh: string }>
@@ -116,8 +116,8 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     return jsonResp({ error: '音频数据无效或为空' }, 400)
   }
 
-  // 引擎 1：Gemini 多模态直接听译（推荐，支持自然中英对齐与重点词提取）
-  if (env.GEMINI_API_KEY) {
+  // 旧部署兼容路径；内置 Ling 时优先使用 Whisper + Ling。
+  if (!env.LING_API_KEY && env.GEMINI_API_KEY) {
     try {
       const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
       const b64 = uint8ToBase64(audioBytes)
@@ -173,14 +173,14 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
           return jsonResp({ sentences, keywords, partialClip })
         }
       }
-    } catch (err) {
-      console.error('Gemini transcribe failed, falling back to Workers AI Whisper', err)
+    } catch {
+      console.warn('Gemini transcribe failed, falling back to Workers AI Whisper')
     }
   }
 
-  // 引擎 2：Cloudflare Workers AI Whisper + Llama 3.3 双语对齐（零外部 Key 开箱即用）
+  // 音频只交给 Whisper 识别，英文字幕再分批翻译。
   if (!env.AI) {
-    return jsonResp({ error: '未配置 Workers AI 或 GEMINI_API_KEY，请参考 CLOUDFLARE_DEPLOY.md' }, 503)
+    return jsonResp({ error: '音频识别服务暂不可用，请稍后重试' }, 503)
   }
 
   try {
@@ -193,10 +193,8 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       segments?: Array<{ start?: number; end?: number; text?: string }>
     }
 
-    const recognizedSegments = (whisperOut.segments ?? [])
+    const rawSegments = (whisperOut.segments ?? [])
       .filter(s => typeof s.text === 'string' && s.text.trim())
-    const rawSegments = recognizedSegments.slice(0, 120)
-    partialClip ||= recognizedSegments.length > rawSegments.length
 
     if (!rawSegments.length && !whisperOut.text?.trim()) {
       return jsonResp({ error: '未能从音频中识别出清晰英文语音' }, 422)
@@ -216,25 +214,13 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         en: en.trim(),
       }))
 
-    // 用 Llama 3.3 批量翻译为地道中文并提取重点词
-    const translatePrompt = JSON.stringify(enList.map(s => ({ i: s.i, en: s.en })))
-    const aiOut = await generateAiText(
-      env,
-      '你是英语播客字幕翻译助手。请将输入数组中的每句英文翻译为自然简洁的中文，并挑选 6 个核心英语词汇。只输出合法 JSON：{"zh":["第0句中文","第1句中文",...],"keywords":[{"term":"...","def":"中文释义"}]}',
-      translatePrompt,
-      { maxTokens: 3200, jsonMode: true, skipGemini: true },
-    )
-    const aligned = extractJsonFromText<{ zh?: string[]; keywords?: Array<{ term: string; def: string }> }>(aiOut)
-    const sentences = enList.map((s, idx) => ({
-      ...s,
-      zh: typeof aligned?.zh?.[idx] === 'string' ? aligned.zh[idx].trim() : '',
-    }))
-    const keywords = Array.isArray(aligned?.keywords)
-      ? aligned.keywords.filter(k => k?.term).map(k => ({ term: String(k.term), def: String(k.def ?? '') }))
-      : []
-
-    return jsonResp({ sentences, keywords, partialClip })
-  } catch (err) {
-    return jsonResp({ error: err instanceof Error ? err.message : 'AI 转写失败，请重试' }, 502)
+    const translated = await translatePodcastSentences(env, enList, {
+      title,
+      waitUntil: promise => context.waitUntil(promise),
+    })
+    return jsonResp({ ...translated, partialClip })
+  } catch {
+    console.warn('Podcast transcription or translation could not complete')
+    return jsonResp({ error: '音频识别或字幕翻译暂未完成，请稍后重试' }, 502)
   }
 }
