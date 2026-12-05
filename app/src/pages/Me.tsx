@@ -303,7 +303,7 @@ function MeHome() {
     try {
       const result = await importBackup(await file.text())
       setSettings(loadSettings())
-      setBackupNote(`已导入 ${result.cards} 个单词、${result.reviews} 条复习记录`)
+      setBackupNote(`已导入 ${result.cards} 个单词、${result.reviews} 条复习记录、${result.books} 本书、${result.notes} 条笔记、${result.episodes} 集播客`)
     } catch (error) {
       setBackupNote(`导入失败：${error instanceof Error ? error.message : error}`)
     }

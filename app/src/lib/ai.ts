@@ -2,6 +2,7 @@
  * AI 客户端层：L1 内存 LRU + L2 IndexedDB（aiCache）双层持久化缓存 + SSE 低延迟流式解析。
  * 所有 Gemini API 请求均经由同源 Express 服务端转发。
  */
+import { MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './podcast-audio'
 import { db } from './db'
 import type { SentenceClauseNote } from './db'
 import type { Keyword, Sentence } from './types'
@@ -207,16 +208,13 @@ export async function transcribePodcastEpisode(
   let audioBase64: string | undefined
   let mimeType = req.mimeType
   if (req.audioBlob) {
-    // Limit local upload to 10MB for fast transcription
-    const sliced = req.audioBlob.size > 10 * 1024 * 1024
-      ? req.audioBlob.slice(0, 10 * 1024 * 1024)
-      : req.audioBlob
+    if (req.audioBlob.size > MAX_TRANSCRIPTION_AUDIO_BYTES) throw new Error(TRANSCRIPTION_AUDIO_LIMIT_MESSAGE)
     mimeType = mimeType || req.audioBlob.type || 'audio/mpeg'
     audioBase64 = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result ?? ''))
       reader.onerror = () => reject(new Error('本地音频读取失败'))
-      reader.readAsDataURL(sliced)
+      reader.readAsDataURL(req.audioBlob!)
     })
   }
 

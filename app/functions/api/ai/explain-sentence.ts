@@ -73,22 +73,34 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     `目标英文句子：${sentence}`,
   ].filter(Boolean).join('\n\n')
 
+  const saveExplanation = (raw: string, parsed: ReturnType<typeof parseDelimitedExplanation>) => {
+    if (cache) context.waitUntil(cache.put(cacheKey, jsonResp({ raw, parsed }, 200, 86400)))
+  }
+  const workersExplanation = async () => {
+    const raw = await generateAiText(env, SYSTEM_PROMPT, userPrompt, { maxTokens: 1200, skipGemini: wantStream })
+    const parsed = parseDelimitedExplanation(raw)
+    if (!parsed.translation && !parsed.backbone) throw new Error('AI 未返回有效解析，请重试')
+    saveExplanation(raw, parsed)
+    return { raw, parsed }
+  }
+
   if (wantStream && env.GEMINI_API_KEY) {
     const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
     const upstream = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: { maxOutputTokens: 1200, temperature: 0.2 },
         }),
       },
-    )
+    ).catch(() => null)
 
-    if (upstream.ok && upstream.body) {
+    if (upstream?.ok && upstream.body) {
       const encoder = new TextEncoder()
       const decoder = new TextDecoder()
       let fullText = ''
@@ -123,13 +135,18 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
               }
             }
             const parsed = parseDelimitedExplanation(fullText)
+            if (!parsed.translation && !parsed.backbone) throw new Error('Gemini 未返回有效解析')
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', parsed })}\n\n`))
-            if (cache && fullText.trim()) {
-              context.waitUntil(cache.put(cacheKey, jsonResp({ raw: fullText, parsed }, 200, 86400)))
+            saveExplanation(fullText, parsed)
+          } catch {
+            try {
+              if (!request.signal.aborted) {
+                const { parsed } = await workersExplanation()
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', parsed })}\n\n`))
+              }
+            } catch {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: 'AI 暂不可用，请稍后重试' })}\n\n`))
             }
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'AI 流式解析失败'
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`))
           } finally {
             controller.close()
           }
@@ -147,11 +164,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   }
 
   try {
-    const fullText = await generateAiText(env, SYSTEM_PROMPT, userPrompt, { maxTokens: 1200 })
-    const parsed = parseDelimitedExplanation(fullText)
-    if (cache && fullText.trim()) {
-      context.waitUntil(cache.put(cacheKey, jsonResp({ raw: fullText, parsed }, 200, 86400)))
-    }
+    const { raw: fullText, parsed } = await workersExplanation()
     if (wantStream) {
       const payload = `data: ${JSON.stringify({ type: 'delta', text: fullText })}\n\ndata: ${JSON.stringify({ type: 'done', parsed })}\n\n`
       return new Response(payload, {

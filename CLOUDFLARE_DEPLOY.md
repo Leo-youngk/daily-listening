@@ -24,10 +24,8 @@
 
 2. 构建前端并同步词典/节目数据：
    ```bash
-   cd app
-   npm install
+   npm ci
    npm run build
-   cd ..
    python3 scripts/sync_dist.py
    ```
 
@@ -42,9 +40,9 @@
 ## 方式二：GitHub Actions / Cloudflare Dashboard 自动部署
 
 1. 在 Cloudflare Dashboard → **Workers & Pages** → **Create** → **Pages** → 关联你的 Git 仓库：
-   - **Root directory**：`app`
-   - **Build command**：`npm run build && python3 ../scripts/sync_dist.py`
-   - **Build output directory**：`dist`
+   - **Root directory**：仓库根目录
+   - **Build command**：`npm run build && python3 scripts/sync_dist.py`
+   - **Build output directory**：`app/dist`
 
 2. 在 Pages 项目 **Settings → Bindings** 中确认绑定（使用 `wrangler.jsonc` 部署时会自动同步）：
    - **Workers AI**：变量名 `AI`

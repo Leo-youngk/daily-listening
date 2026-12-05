@@ -12,6 +12,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { extractYoutubeVideoId, fetchYoutubeEpisode } from './app/functions/_lib/youtube.ts'
+import { audioMimeType, base64AudioPayload, base64AudioTooLarge, MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './app/src/lib/podcast-audio.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PUBLIC_DIR = resolve(__dirname, 'public')
@@ -287,6 +288,7 @@ const xmlParser = new XMLParser({
 const app = express()
 app.disable('x-powered-by')
 app.use(compression({ threshold: 512 }))
+app.use('/api/ai/transcribe-podcast', express.json({ limit: '20mb' }))
 app.use(express.json({ limit: '2mb' }))
 
 app.post('/api/ui-metrics', (_req: Request, res: Response) => {
@@ -723,7 +725,7 @@ app.post('/api/ai/extract-vocab', async (req: Request, res: Response) => {
 /**
  * 4. 外部播客自动转写与双语时间轴字幕生成（gemini-3.5-transcribe + gemini-4-hydrogen）
  */
-app.post('/api/ai/transcribe-podcast', express.json({ limit: '28mb' }), async (req: Request, res: Response) => {
+app.post('/api/ai/transcribe-podcast', async (req: Request, res: Response) => {
   try {
     if (!ai) {
       res.status(503).json({ error: 'AI 服务未配置 API Key，请检查 Settings > Secrets' })
@@ -740,13 +742,15 @@ app.post('/api/ai/transcribe-podcast', express.json({ limit: '28mb' }), async (r
     const knownDuration = Number(body.duration) > 0 ? Number(body.duration) : 0
 
     let base64Audio = ''
-    let mimeType = typeof body.mimeType === 'string' && body.mimeType.startsWith('audio/')
-      ? body.mimeType
-      : 'audio/mpeg'
+    let mimeType = audioMimeType(body.mimeType)
     let partialClip = false
 
     if (typeof body.audioBase64 === 'string' && body.audioBase64.length > 0) {
-      base64Audio = body.audioBase64.replace(/^data:audio\/[^;]+;base64,/, '')
+      base64Audio = base64AudioPayload(body.audioBase64)
+      if (base64AudioTooLarge(base64Audio) || Buffer.byteLength(base64Audio, 'base64') > MAX_TRANSCRIPTION_AUDIO_BYTES) {
+        res.status(413).json({ error: TRANSCRIPTION_AUDIO_LIMIT_MESSAGE })
+        return
+      }
     } else if (typeof body.audioUrl === 'string' && body.audioUrl.trim()) {
       const safeUrl = await assertSafePublicUrl(body.audioUrl.trim())
       // Cap download at 10MB (~10 minutes of 128kbps MP3) for fast, reliable transcription

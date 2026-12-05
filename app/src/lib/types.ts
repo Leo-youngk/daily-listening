@@ -49,6 +49,7 @@ export interface ManifestItem {
   originalAudioUrl?: string
   /** 外部播客是否已生成双语字幕 */
   hasTranscript?: boolean
+  transcriptPartial?: boolean
   /** 导入的 YouTube 11 位视频 ID */
   youtubeId?: string
 }

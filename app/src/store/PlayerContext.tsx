@@ -64,8 +64,8 @@ interface PlayerState {
   /** YouTube 内嵌视频桥接注册（供 Player.tsx 挂载 YouTubeEmbed 时调用） */
   registerYoutubeBridge: (bridge: YoutubeBridge | null) => void
   onYoutubeState: (state: {
-    playing: boolean
-    buffering: boolean
+    playing?: boolean
+    buffering?: boolean
     time?: number
     duration?: number
     ended?: boolean
@@ -91,6 +91,7 @@ interface PlayerActions {
 
 interface CatalogState {
   manifest: ManifestItem[]
+  canPruneEpisodes: boolean
   manifestReady: boolean
   manifestError: string | null
   reloadManifest: () => void
@@ -157,6 +158,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   })
   const [builtinManifest, setBuiltinManifest] = useState<ManifestItem[]>([])
   const [customManifest, setCustomManifest] = useState<ManifestItem[]>([])
+  const [customManifestReady, setCustomManifestReady] = useState(false)
   const [manifestReady, setManifestReady] = useState(false)
   const [manifestError, setManifestError] = useState<string | null>(null)
   const [manifestReload, setManifestReload] = useState(0)
@@ -197,6 +199,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         .then(eps => {
           if (!alive) return
           setCustomManifest(eps.map(customEpisodeToManifestItem))
+          setCustomManifestReady(true)
         })
         .catch(() => { /* ignore */ })
     }
@@ -515,8 +518,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [rate, updateClock])
 
   const onYoutubeState = useCallback((state: {
-    playing: boolean
-    buffering: boolean
+    playing?: boolean
+    buffering?: boolean
     time?: number
     duration?: number
     ended?: boolean
@@ -531,11 +534,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       flushListenProgress()
     } else if (state.buffering) {
       setBuffering(true)
-    } else if (state.playing !== ytPlayingRef.current) {
-      ytPlayingRef.current = state.playing
-      setPlaying(state.playing)
+    } else if (state.playing !== undefined) {
       setBuffering(false)
-      if (!state.playing) flushListenProgress()
+      if (state.playing !== ytPlayingRef.current) {
+        ytPlayingRef.current = state.playing
+        setPlaying(state.playing)
+        if (!state.playing) flushListenProgress()
+      }
     }
     if (state.time !== undefined || state.duration !== undefined) {
       updateClock()
@@ -849,9 +854,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     registerYoutubeBridge, onYoutubeState,
   ])
   const actions = useMemo<PlayerActions>(() => ({ playTalk, flushProgress: flushListenProgress }), [playTalk, flushListenProgress])
+  const canPruneEpisodes = customManifestReady && builtinManifest.length > 0
   const catalog = useMemo<CatalogState>(() => ({
-    manifest, manifestReady, manifestError, reloadManifest,
-  }), [manifest, manifestReady, manifestError, reloadManifest])
+    manifest, manifestReady, manifestError, reloadManifest, canPruneEpisodes,
+  }), [manifest, manifestReady, manifestError, reloadManifest, canPruneEpisodes])
   const finished = !playing && clock.duration > 0 && clock.time >= clock.duration - 1
   const position = useMemo<PlayerPositionState>(() => ({ currentIdx: clock.currentIdx, finished }), [clock.currentIdx, finished])
 

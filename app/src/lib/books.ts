@@ -156,7 +156,10 @@ function reload() {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener(BOOKS_EVENT, reload)
+  window.addEventListener(BOOKS_EVENT, () => {
+    chapterCache.clear()
+    reload()
+  })
 }
 
 function subscribe(fn: () => void) {
@@ -243,16 +246,14 @@ export async function importBookFile(file: File): Promise<BookRecord> {
     await db.bookChapters.bulkPut(chapterRecords)
   })
 
-  if (chapterRecords[0]) chapterCache.set(`${bookId}:0`, chapterRecords[0])
   snapshot = { ready: true, books: [record, ...snapshot.books] }
   emit()
   notifyBooks()
+  if (chapterRecords[0]) chapterCache.set(`${bookId}:0`, chapterRecords[0])
   return record
 }
 
 export async function getBook(bookId: string): Promise<BookRecord | undefined> {
-  const hit = snapshot.books.find(b => b.id === bookId)
-  if (hit) return hit
   return db.books.get(bookId)
 }
 
@@ -313,9 +314,6 @@ export async function deleteBook(bookId: string): Promise<void> {
     await db.books.delete(bookId)
     await db.bookChapters.where('bookId').equals(bookId).delete()
   })
-  for (const key of [...chapterCache.keys()]) {
-    if (key.startsWith(`${bookId}:`)) chapterCache.delete(key)
-  }
   snapshot = { ready: true, books: snapshot.books.filter(b => b.id !== bookId) }
   emit()
   notifyBooks()

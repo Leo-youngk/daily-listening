@@ -34,7 +34,7 @@ function RouteFallback() {
 export default function App() {
   const hash = useHashRoute()
   const route = useMemo(() => parseRoute(hash), [hash])
-  const { manifest } = useCatalog()
+  const { manifest, canPruneEpisodes } = useCatalog()
   const overlay = OVERLAY_PAGES.has(route.page)
 
   // 全屏页打开期间，下面继续显示进入前的那个 Tab 页
@@ -63,8 +63,8 @@ export default function App() {
 
   // 节目换代：清掉已下架节目的进度与收藏（已包含自定义导入的播客 slug）
   useEffect(() => {
-    if (manifest.length) pruneEpisodes(new Set(manifest.map(item => item.slug)))
-  }, [manifest])
+    if (canPruneEpisodes) pruneEpisodes(new Set(manifest.map(item => item.slug)))
+  }, [manifest, canPruneEpisodes])
 
   return (
     <>

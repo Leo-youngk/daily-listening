@@ -4,6 +4,13 @@
  * - 若配置 GEMINI_API_KEY：使用 Gemini 多模态一步完成音频听译与中英时间轴对齐
  * - 否则自动使用 Cloudflare Workers AI Whisper (`@cf/openai/whisper-large-v3-turbo`) 转写 + Llama 3.3 双语对齐
  */
+import {
+  audioMimeType,
+  base64AudioPayload,
+  base64AudioTooLarge,
+  MAX_TRANSCRIPTION_AUDIO_BYTES as MAX_AUDIO_BYTES,
+  TRANSCRIPTION_AUDIO_LIMIT_MESSAGE,
+} from '../../../src/lib/podcast-audio'
 import type { CfPagesContext } from '../../_lib/cf-ai'
 import {
   CF_WHISPER_MODEL,
@@ -14,8 +21,6 @@ import {
   jsonResp,
   overEdgeRateLimit,
 } from '../../_lib/cf-ai'
-
-const MAX_AUDIO_BYTES = 14 * 1024 * 1024 // 14 MB (Workers 内存安全上限)
 
 interface TranscriptResult {
   sentences: Array<{ i: number; start: number; end: number; en: string; zh: string }>
@@ -41,6 +46,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   let audioBytes: Uint8Array | null = null
   let mimeType = 'audio/mpeg'
   let title = ''
+  let partialClip = false
 
   const contentType = request.headers.get('content-type') || ''
   try {
@@ -52,29 +58,55 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         return jsonResp({ error: '请上传音频文件' }, 400)
       }
       if (file.size > MAX_AUDIO_BYTES) {
-        return jsonResp({ error: '单次 AI 听译音频超过 14MB，请使用较短片段或外链' }, 413)
+        return jsonResp({ error: TRANSCRIPTION_AUDIO_LIMIT_MESSAGE }, 413)
       }
       mimeType = file.type || 'audio/mpeg'
       audioBytes = new Uint8Array(await file.arrayBuffer())
     } else {
-      const body = await request.json() as { audioUrl?: unknown; title?: unknown }
-      const rawUrl = typeof body.audioUrl === 'string' ? body.audioUrl.trim() : ''
+      const body = await request.json() as { audioUrl?: unknown; audioBase64?: unknown; mimeType?: unknown; title?: unknown }
       title = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : ''
-      if (!rawUrl) return jsonResp({ error: '缺少 audioUrl' }, 400)
-      const safeUrl = assertPublicHttpUrl(rawUrl)
-      const upstream = await fetch(safeUrl.toString(), {
-        headers: {
-          'User-Agent': 'DailyListeningPodcastClient/1.0',
-          Range: `bytes=0-${MAX_AUDIO_BYTES - 1}`,
-        },
-        redirect: 'follow',
-      })
-      if (!upstream.ok && upstream.status !== 206) {
-        return jsonResp({ error: `音频源拉取失败（HTTP ${upstream.status}）` }, 502)
+      if (typeof body.audioBase64 === 'string' && body.audioBase64) {
+        const payload = base64AudioPayload(body.audioBase64)
+        if (base64AudioTooLarge(payload)) return jsonResp({ error: TRANSCRIPTION_AUDIO_LIMIT_MESSAGE }, 413)
+        const decoded = atob(payload)
+        if (decoded.length > MAX_AUDIO_BYTES) return jsonResp({ error: TRANSCRIPTION_AUDIO_LIMIT_MESSAGE }, 413)
+        audioBytes = Uint8Array.from(decoded, char => char.charCodeAt(0))
+        mimeType = audioMimeType(body.mimeType)
+      } else {
+        const rawUrl = typeof body.audioUrl === 'string' ? body.audioUrl.trim() : ''
+        if (!rawUrl) return jsonResp({ error: '请提供音频地址或本地音频文件' }, 400)
+        const safeUrl = assertPublicHttpUrl(rawUrl)
+        const upstream = await fetch(safeUrl.toString(), {
+          headers: {
+            'User-Agent': 'DailyListeningPodcastClient/1.0',
+            Range: `bytes=0-${MAX_AUDIO_BYTES - 1}`,
+          },
+          redirect: 'follow',
+        })
+        if (!upstream.ok) {
+          return jsonResp({ error: `音频源拉取失败（HTTP ${upstream.status}）` }, 502)
+        }
+        mimeType = audioMimeType(upstream.headers.get('content-type')?.split(';')[0].trim())
+        const stream = upstream.body?.getReader()
+        if (!stream) return jsonResp({ error: '音频数据无效或为空' }, 400)
+        const buffer = new Uint8Array(MAX_AUDIO_BYTES)
+        let offset = 0
+        try {
+          while (offset < MAX_AUDIO_BYTES) {
+            const { done, value } = await stream.read()
+            if (done) break
+            const chunk = value.subarray(0, MAX_AUDIO_BYTES - offset)
+            buffer.set(chunk, offset)
+            offset += chunk.length
+          }
+        } finally {
+          await stream.cancel().catch(() => {})
+        }
+        audioBytes = buffer.subarray(0, offset)
+        const sourceSize = Number(upstream.headers.get('content-range')?.split('/')[1]
+          ?? upstream.headers.get('content-length'))
+        partialClip = sourceSize > offset || (!sourceSize && offset === MAX_AUDIO_BYTES)
       }
-      mimeType = (upstream.headers.get('content-type') || 'audio/mpeg').split(';')[0].trim()
-      const buf = new Uint8Array(await upstream.arrayBuffer())
-      audioBytes = buf.byteLength > MAX_AUDIO_BYTES ? buf.subarray(0, MAX_AUDIO_BYTES) : buf
     }
   } catch (err) {
     return jsonResp({ error: err instanceof Error ? err.message : '音频读取失败' }, 400)
@@ -138,7 +170,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
               .filter(k => k && typeof k.term === 'string' && k.term.trim())
               .map(k => ({ term: k.term.trim(), def: String(k.def ?? '').trim() }))
             : []
-          return jsonResp({ sentences, keywords })
+          return jsonResp({ sentences, keywords, partialClip })
         }
       }
     } catch (err) {
@@ -161,9 +193,10 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       segments?: Array<{ start?: number; end?: number; text?: string }>
     }
 
-    const rawSegments = (whisperOut.segments ?? [])
+    const recognizedSegments = (whisperOut.segments ?? [])
       .filter(s => typeof s.text === 'string' && s.text.trim())
-      .slice(0, 120)
+    const rawSegments = recognizedSegments.slice(0, 120)
+    partialClip ||= recognizedSegments.length > rawSegments.length
 
     if (!rawSegments.length && !whisperOut.text?.trim()) {
       return jsonResp({ error: '未能从音频中识别出清晰英文语音' }, 422)
@@ -189,7 +222,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       env,
       '你是英语播客字幕翻译助手。请将输入数组中的每句英文翻译为自然简洁的中文，并挑选 6 个核心英语词汇。只输出合法 JSON：{"zh":["第0句中文","第1句中文",...],"keywords":[{"term":"...","def":"中文释义"}]}',
       translatePrompt,
-      { maxTokens: 3200, jsonMode: true },
+      { maxTokens: 3200, jsonMode: true, skipGemini: true },
     )
     const aligned = extractJsonFromText<{ zh?: string[]; keywords?: Array<{ term: string; def: string }> }>(aiOut)
     const sentences = enList.map((s, idx) => ({
@@ -200,7 +233,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       ? aligned.keywords.filter(k => k?.term).map(k => ({ term: String(k.term), def: String(k.def ?? '') }))
       : []
 
-    return jsonResp({ sentences, keywords })
+    return jsonResp({ sentences, keywords, partialClip })
   } catch (err) {
     return jsonResp({ error: err instanceof Error ? err.message : 'AI 转写失败，请重试' }, 502)
   }

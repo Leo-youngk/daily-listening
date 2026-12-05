@@ -184,8 +184,8 @@ function parseEpub(buffer: ArrayBuffer, fileName: string): ParsedBookResult {
     if (!bytes) continue
     const html = strFromU8(bytes)
     const parsed = htmlToChapter(html, `Chapter ${chapters.length + 1}`)
-    // Skip empty/decorative cover pages with < 8 words
-    if (parsed.wordCount >= 8 && parsed.paragraphs.length > 0) {
+    // A short dedication or epigraph is valid spine content.
+    if (parsed.paragraphs.length > 0) {
       chapters.push(parsed)
     }
   }

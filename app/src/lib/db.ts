@@ -136,6 +136,7 @@ export interface CustomEpisodeRecord {
   description?: string
   sentences: { i: number; start: number; end: number; en: string; zh: string }[]
   keywords: { term: string; def: string }[]
+  transcriptPartial?: boolean
   addedAt: number
   updatedAt: number
 }

@@ -79,8 +79,8 @@ export default function YouTubeEmbed({
   initialRate: number
   onRegister: (bridge: YoutubeBridge | null) => void
   onStateChange: (state: {
-    playing: boolean
-    buffering: boolean
+    playing?: boolean
+    buffering?: boolean
     time?: number
     duration?: number
     ended?: boolean
@@ -185,7 +185,7 @@ export default function YouTubeEmbed({
           const d = Number(p.getDuration?.()) || 0
           const t = Number(p.getCurrentTime?.()) || 0
           if (d > 0) {
-            stateRef.current({ playing: true, buffering: false, time: t, duration: d })
+            stateRef.current({ time: t, duration: d })
           }
         }, 1200)
       })

@@ -113,44 +113,62 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
   return parsed
 }
 
-/** 通用 AI 文本生成：优先 Gemini REST（如配了 GEMINI_API_KEY），否则无缝走 Cloudflare Workers AI */
-export async function generateAiText(
+export async function generateGeminiText(
   env: CfEnv,
   systemPrompt: string,
   userPrompt: string,
-  options?: { maxTokens?: number; jsonMode?: boolean },
+  options?: { maxTokens?: number; jsonMode?: boolean; timeoutMs?: number },
 ): Promise<string> {
-  const maxTokens = options?.maxTokens ?? 1200
-
-  if (env.GEMINI_API_KEY) {
-    const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
+  if (!env.GEMINI_API_KEY) return ''
+  const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
+  try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        signal: AbortSignal.timeout(options?.timeoutMs ?? 12_000),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
           generationConfig: {
-            maxOutputTokens: maxTokens,
+            maxOutputTokens: options?.maxTokens ?? 1200,
             temperature: 0.2,
             ...(options?.jsonMode ? { responseMimeType: 'application/json' } : {}),
           },
         }),
       },
     )
-    if (res.ok) {
-      const data = await res.json() as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-      }
-      const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? ''
-      if (text.trim()) return text
+    if (!res.ok) {
+      console.warn('Gemini text generation returned HTTP error', res.status)
+      return ''
     }
+    const data = await res.json() as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>
+    }
+    return data.candidates?.[0]?.content?.parts?.filter(part => !part.thought)
+      .map(part => part.text ?? '').join('').trim() ?? ''
+  } catch {
+    console.warn('Gemini text generation could not complete')
+    return ''
+  }
+}
+
+/** 优先 Gemini，失败后使用 Workers AI。 */
+export async function generateAiText(
+  env: CfEnv,
+  systemPrompt: string,
+  userPrompt: string,
+  options?: { maxTokens?: number; jsonMode?: boolean; skipGemini?: boolean },
+): Promise<string> {
+  const maxTokens = options?.maxTokens ?? 1200
+  if (!options?.skipGemini) {
+    const text = await generateGeminiText(env, systemPrompt, userPrompt, options)
+    if (text) return text
   }
 
   if (!env.AI) {
-    throw new Error('未检测到 Cloudflare Workers AI 绑定或 GEMINI_API_KEY，请参考 CLOUDFLARE_DEPLOY.md 完成配置')
+    throw new Error('AI 暂不可用，请稍后重试')
   }
 
   const raw = await env.AI.run(CF_TEXT_MODEL, {

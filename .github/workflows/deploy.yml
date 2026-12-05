@@ -21,14 +21,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: app/package-lock.json
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
       - name: 安装依赖
-        working-directory: app
         run: npm ci
 
       - name: Lint
@@ -38,7 +36,7 @@ jobs:
       - name: 校验语料数据
         run: python scripts/validate_data.py
 
-      - name: 类型检查（含 Pages Functions）
+      - name: 类型检查
         working-directory: app
         run: npm run typecheck
 

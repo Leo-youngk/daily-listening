@@ -53,9 +53,10 @@
 ## 开发
 
 ```powershell
-cd app
-npm run dev        # 素材直接从 ../public 提供
-npm test           # 含 FSRS / IndexedDB（fake-indexeddb）测试
+npm ci
+npm run dev                         # Express + Vite，素材由 public 提供
+npm run dev --workspace=app         # 仅前端
+npm test                            # 含 FSRS / IndexedDB（fake-indexeddb）测试
 ```
 
 ## 部署

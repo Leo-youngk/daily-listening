@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   BookmarkIcon,
@@ -135,6 +135,8 @@ export default function BookReader({ bookId }: { bookId: string }) {
   const { cards } = useCards()
   const { notes } = useSentenceNotes()
   const scrollRef = useRef<HTMLDivElement>(null)
+  const flushProgressRef = useRef<(() => void) | null>(null)
+  const didRestorePosition = useRef(false)
 
   const [book, setBook] = useState<BookRecord | null>(null)
   const [chapterIndex, setChapterIndex] = useState(0)
@@ -206,24 +208,17 @@ export default function BookReader({ bookId }: { bookId: string }) {
     if (!book) return
     let alive = true
     setLoading(true)
+    setError(null)
     loadChapter(book.id, chapterIndex)
       .then(ch => {
         if (!alive) return
-        setChapter(ch ?? null)
+        if (!ch) throw new Error('章节不存在')
+        setChapter(ch)
         setLoading(false)
         // Prefetch adjacent chapters so flipping chapters is instant (<1ms)
         if (chapterIndex + 1 < book.chapterCount) prefetchChapter(book.id, chapterIndex + 1)
         if (chapterIndex - 1 >= 0) prefetchChapter(book.id, chapterIndex - 1)
-        // Restore saved scroll ratio on initial chapter open, else scroll to top
-        requestAnimationFrame(() => {
-          const el = scrollRef.current
-          if (!el) return
-          if (chapterIndex === book.currentChapter && book.chapterProgress > 0.02) {
-            el.scrollTop = Math.round((el.scrollHeight - el.clientHeight) * book.chapterProgress)
-          } else {
-            el.scrollTop = 0
-          }
-        })
+
       })
       .catch(() => {
         if (alive) {
@@ -234,25 +229,58 @@ export default function BookReader({ bookId }: { bookId: string }) {
     return () => { alive = false }
   }, [book, chapterIndex])
 
-  // Debounced scroll progress persistence
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current
-    if (!el || !book) return
-    let timer = 0
+    if (!el || !book || !chapter || chapter.index !== chapterIndex || loading || error) return
+
+    const maxScroll = () => Math.max(0, el.scrollHeight - el.clientHeight)
+    const resumeRatio = !didRestorePosition.current && chapterIndex === book.currentChapter
+      ? book.chapterProgress
+      : 0
+    el.scrollTop = Math.round(maxScroll() * resumeRatio)
+    didRestorePosition.current = true
+
+    let timer: number | undefined
+    let savedTop = el.scrollTop
+    let pendingRatio: number | undefined
+    const persist = () => {
+      window.clearTimeout(timer)
+      const ratio = pendingRatio
+      if (ratio === undefined) return
+      pendingRatio = undefined
+      void updateBookProgress(book.id, chapterIndex, ratio, book.chapterCount).catch(error => {
+        console.error('save reading progress failed', error)
+      })
+    }
+    const capture = () => {
+      if (el.scrollTop === savedTop) return
+      savedTop = el.scrollTop
+      pendingRatio = savedTop / Math.max(1, maxScroll())
+    }
     const onScroll = () => {
+      capture()
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        const max = Math.max(1, el.scrollHeight - el.clientHeight)
-        const ratio = Math.max(0, Math.min(1, el.scrollTop / max))
-        void updateBookProgress(book.id, chapterIndex, ratio, book.chapterCount)
-      }, 350)
+      if (pendingRatio !== undefined) timer = window.setTimeout(persist, 350)
     }
+    const flush = () => {
+      capture()
+      persist()
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    flushProgressRef.current = flush
     el.addEventListener('scroll', onScroll, { passive: true })
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', flush)
     return () => {
+      flushProgressRef.current = null
       el.removeEventListener('scroll', onScroll)
-      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flush)
+      persist()
     }
-  }, [book, chapterIndex])
+  }, [book, chapter, chapterIndex, loading, error])
 
   // Listen to browser text selection so user can highlight any phrase/multi-sentence span for AI
   useEffect(() => {
@@ -318,8 +346,12 @@ export default function BookReader({ bookId }: { bookId: string }) {
   const goChapter = (nextIndex: number) => {
     if (!book) return
     const clamped = Math.max(0, Math.min(book.chapterCount - 1, nextIndex))
+    if (clamped === chapterIndex) return
+    flushProgressRef.current?.()
     setChapterIndex(clamped)
-    void updateBookProgress(book.id, clamped, 0, book.chapterCount)
+    void updateBookProgress(book.id, clamped, 0, book.chapterCount).catch(error => {
+      console.error('save reading progress failed', error)
+    })
   }
 
   const chapterFullText = useMemo(
@@ -335,7 +367,7 @@ export default function BookReader({ bookId }: { bookId: string }) {
           type="button"
           className="reader-icon-btn"
           aria-label="返回书架"
-          onClick={() => goBack('/books')}
+          onClick={() => { flushProgressRef.current?.(); goBack('/books') }}
         >
           <ChevronLeftIcon className="w-5 h-5" />
         </button>
@@ -391,11 +423,11 @@ export default function BookReader({ bookId }: { bookId: string }) {
           {error ? (
             <div className="page-status">
               <p>{error}</p>
-              <button type="button" className="pill-button is-soft is-small" onClick={() => goBack('/books')}>
+              <button type="button" className="pill-button is-soft is-small" onClick={() => { flushProgressRef.current?.(); goBack('/books') }}>
                 返回书架
               </button>
             </div>
-          ) : loading || !chapter ? (
+          ) : loading || chapter?.index !== chapterIndex ? (
             <div className="space-y-4 py-8" aria-busy>
               <div className="skeleton h-4 w-24 rounded" />
               <div className="skeleton h-8 w-2/3 rounded" />

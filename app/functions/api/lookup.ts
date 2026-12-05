@@ -14,17 +14,10 @@ import {
   tokenizeSentence,
 } from '../../src/lib/lookup'
 
-interface Env {
-  /** wrangler.jsonc 的 ai.binding；类型来自 @cloudflare/workers-types */
-  AI?: Ai
-  /** Pages Functions 读取同源静态资源（词典分片）的内置绑定 */
-  ASSETS: Fetcher
-  /** 可选：在 Cloudflare Pages Secrets 中配置后优先使用 Gemini，不配则自动走 Workers AI */
-  GEMINI_API_KEY?: string
-  GEMINI_MODEL?: string
-}
+import type { CfPagesContext, CfEnv } from '../_lib/cf-ai'
+import { CF_TEXT_MODEL, extractJsonFromText, generateGeminiText, getEdgeCache, jsonResp, overEdgeRateLimit } from '../_lib/cf-ai'
 
-const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+const BACKUP_MODEL = '@cf/meta/llama-3.1-8b-instruct'
 const RATE_LIMIT = 30
 const RATE_WINDOW_SECONDS = 60
 const CACHE_TTL_SECONDS = 60 * 60 * 24 * 30
@@ -39,33 +32,11 @@ const SYSTEM_PROMPT = [
   '4. partOfSpeech 用英文词性标签：verb / noun / adjective / adverb / phrasal verb / idiom / preposition / conjunction 之一。',
   '5. contextMeaning 是该词在本句中的中文释义，简短，可用分号分隔近义表达；不要翻译整句。',
   '6. explanation 用一句中文说明它在本句里为什么是这个意思。',
-  '只输出 JSON。',
+  '7. 词典候选可能缺少现代义项，仍应按照英文上下文给出正确的本句义。',
+  '只输出包含 term、lemma、partOfSpeech、contextMeaning、explanation 五个字符串的 JSON 对象。',
 ].join('\n')
 
-const RESPONSE_SCHEMA = {
-  type: 'object',
-  properties: {
-    term: { type: 'string' },
-    lemma: { type: 'string' },
-    partOfSpeech: { type: 'string' },
-    contextMeaning: { type: 'string' },
-    explanation: { type: 'string' },
-  },
-  required: ['term', 'lemma', 'partOfSpeech', 'contextMeaning', 'explanation'],
-  additionalProperties: false,
-}
-
-function json(body: unknown, status: number, cacheSeconds = 0): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': cacheSeconds > 0 ? `public, max-age=${cacheSeconds}` : 'no-store',
-    },
-  })
-}
-
-async function loadShards(env: Env, origin: string, keys: Set<string>): Promise<Map<string, DictEntry>> {
+async function loadShards(env: CfEnv, origin: string, keys: Set<string>): Promise<Map<string, DictEntry>> {
   const merged = new Map<string, DictEntry>()
   await Promise.all([...keys].map(async key => {
     try {
@@ -78,20 +49,6 @@ async function loadShards(env: Env, origin: string, keys: Set<string>): Promise<
     }
   }))
   return merged
-}
-
-/** 粗粒度限流：按 IP + 分钟窗口在边缘缓存里计数，防止公开接口被刷 */
-async function overRateLimit(ip: string): Promise<boolean> {
-  const bucket = Math.floor(Date.now() / (RATE_WINDOW_SECONDS * 1000))
-  const key = new Request(`https://ratelimit.invalid/${encodeURIComponent(ip)}/${bucket}`)
-  const cache = caches.default
-  const hit = await cache.match(key)
-  const used = hit ? Number(await hit.text()) || 0 : 0
-  if (used >= RATE_LIMIT) return true
-  await cache.put(key, new Response(String(used + 1), {
-    headers: { 'Cache-Control': `max-age=${RATE_WINDOW_SECONDS * 2}` },
-  }))
-  return false
 }
 
 function pickDictEntry(entries: Map<string, DictEntry>, term: string): DictEntry | undefined {
@@ -123,53 +80,48 @@ function toOtherMeanings(contextMeaning: string, ...entries: (DictEntry | undefi
   return meanings
 }
 
-function dictionaryFallback(word: string, entries: Map<string, DictEntry>): LookupResult {
-  const entry = pickDictEntry(entries, word)
+function dictionaryFallback(word: string, known: string[], entries: Map<string, DictEntry>): LookupResult {
+  const term = known.find(candidate => candidate.includes(' ') && entries.has(candidate)) ?? word
+  const entry = pickDictEntry(entries, term)
   return {
-    term: word,
-    lemma: entry?.lemma ?? word,
+    term,
+    lemma: entry?.lemma ?? term,
     phonetic: entry?.ph ?? '',
     partOfSpeech: entry?.senses[0]?.pos.replace(/\.$/, '') ?? '',
     contextMeaning: '',
     explanation: '',
-    otherMeanings: toOtherMeanings('', entry),
+    otherMeanings: toOtherMeanings('', entry, pickDictEntry(entries, word)),
     source: 'dictionary',
   }
 }
 
-function parseModelOutput(raw: unknown): Record<string, string> | null {
-  const result = (raw as { response?: unknown; choices?: { message?: { content?: string } }[] })
-  let payload: unknown = result?.response
-  if (payload === undefined && result?.choices?.length) payload = result.choices[0]?.message?.content
-  if (typeof payload === 'string') {
-    const start = payload.indexOf('{')
-    const end = payload.lastIndexOf('}')
-    if (start < 0 || end <= start) return null
-    try {
-      payload = JSON.parse(payload.slice(start, end + 1))
-    } catch {
-      return null
+function parseModelOutput(raw: unknown, allowed: Set<string>) {
+  const result = raw as { response?: unknown; choices?: { message?: { content?: string } }[] }
+  for (const output of [result?.response, result?.choices?.[0]?.message?.content]) {
+    const payload = typeof output === 'string' ? extractJsonFromText<Record<string, unknown>>(output) : output
+    if (!payload || typeof payload !== 'object') continue
+    const data = payload as Record<string, unknown>
+    const term = normalizeTerm(typeof data.term === 'string' ? data.term.trim() : '')
+    const contextMeaning = typeof data.contextMeaning === 'string' ? data.contextMeaning.trim() : ''
+    if (!allowed.has(term) || !contextMeaning) continue
+    return {
+      term,
+      contextMeaning,
+      lemma: typeof data.lemma === 'string' ? normalizeTerm(data.lemma.trim()) : '',
+      partOfSpeech: typeof data.partOfSpeech === 'string' ? data.partOfSpeech.trim() : '',
+      explanation: typeof data.explanation === 'string' ? data.explanation.trim() : '',
     }
   }
-  if (!payload || typeof payload !== 'object') return null
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(payload as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v.trim()
-  }
-  return out
+  return null
 }
 
-export const onRequestPost: (context: {
-  request: Request
-  env: Env
-  waitUntil: (promise: Promise<unknown>) => void
-}) => Promise<Response> = async context => {
+export const onRequestPost = async (context: CfPagesContext): Promise<Response> => {
   const { request, env } = context
   let body: LookupRequest
   try {
     body = await request.json() as LookupRequest
   } catch {
-    return json({ error: '请求体不是合法 JSON' }, 400)
+    return jsonResp({ error: '请求体不是合法 JSON' }, 400)
   }
 
   const sentence = typeof body.sentence === 'string' ? body.sentence.slice(0, MAX_SENTENCE_LENGTH) : ''
@@ -179,24 +131,24 @@ export const onRequestPost: (context: {
   if (tokens[wordIndex] !== word) wordIndex = tokens.indexOf(word)
 
   if (!word || !sentence || wordIndex < 0) {
-    return json({ error: '缺少 word / sentence，或 word 不在 sentence 中' }, 400)
+    return jsonResp({ error: '缺少 word / sentence，或 word 不在 sentence 中' }, 400)
   }
 
   const origin = new URL(request.url).origin
   const candidates = phraseCandidates(tokens, wordIndex)
   const entries = await loadShards(env, origin, new Set(candidates.map(shardKey)))
   const known = candidates.filter(c => entries.has(c))
-  if (!known.includes(word) && entries.has(word)) known.push(word)
+  if (!known.includes(word)) known.push(word)
 
   const cacheKey = new Request(
     `${origin}/__lookup/${LOOKUP_CACHE_VERSION}/${encodeURIComponent(word)}/${wordIndex}/${encodeURIComponent(sentence)}`,
   )
-  const cache = caches.default
-  const cached = await cache.match(cacheKey)
+  const cache = getEdgeCache()
+  const cached = await cache?.match(cacheKey)
   if (cached) return cached
 
-  if (await overRateLimit(request.headers.get('CF-Connecting-IP') ?? 'unknown')) {
-    return json({ ...dictionaryFallback(word, entries), reason: 'rate-limited' }, 429)
+  if (await overEdgeRateLimit(request.headers.get('CF-Connecting-IP') ?? 'unknown', 'lookup', RATE_LIMIT, RATE_WINDOW_SECONDS)) {
+    return jsonResp({ ...dictionaryFallback(word, known, entries), reason: 'rate-limited' }, 429)
   }
 
   const userPrompt = [
@@ -204,63 +156,44 @@ export const onRequestPost: (context: {
     body.sentenceZh ? `参考中文字幕：${body.sentenceZh}` : '',
     `被点击的词：${word}（句中第 ${wordIndex} 个词，从 0 开始计数）`,
     '候选 term（只能从中选一个）：',
-    ...(known.length ? known : [word]).map(c => {
+    ...known.map(c => {
       const senses = entries.get(c)?.senses.slice(0, 4).map(s => `${s.pos}${s.zh}`).join(' / ')
       return `- ${c}${senses ? `：${senses}` : ''}`
     }),
   ].filter(Boolean).join('\n')
 
-  let parsed: Record<string, string> | null = null
-  if (env.GEMINI_API_KEY) {
-    try {
-      const model = env.GEMINI_MODEL || 'gemini-2.5-flash'
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 400, temperature: 0.1 },
-          }),
-        },
-      )
-      if (res.ok) {
-        const data = await res.json() as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-        }
-        const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? ''
-        parsed = parseModelOutput({ response: text })
-      }
-    } catch (error) {
-      console.error('gemini lookup failed, falling back to workers-ai', { word, message: String(error) })
-    }
-  }
+  const allowed = new Set(known)
+  const geminiText = await generateGeminiText(env, SYSTEM_PROMPT, userPrompt, {
+    maxTokens: 600, jsonMode: true, timeoutMs: 5_000,
+  })
+  let parsed = parseModelOutput({ response: geminiText }, allowed)
   if (!parsed && env.AI) {
-    try {
-      const raw = await env.AI.run(MODEL, {
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: userPrompt },
-        ],
-        max_tokens: 400,
-        temperature: 0.1,
-        response_format: { type: 'json_schema', json_schema: RESPONSE_SCHEMA },
-      })
-      parsed = parseModelOutput(raw)
-    } catch (error) {
-      console.error('workers-ai lookup failed', { word, message: String(error) })
+    const messages = [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: userPrompt },
+    ]
+    for (const model of [CF_TEXT_MODEL, BACKUP_MODEL]) {
+      try {
+        const raw = await env.AI.run(model, {
+          messages,
+          max_tokens: 400,
+          temperature: 0.1,
+          ...(model === CF_TEXT_MODEL ? { response_format: { type: 'json_object' } } : {}),
+        })
+        parsed = parseModelOutput(raw, allowed)
+        if (parsed) break
+        console.warn('lookup model returned an invalid response', { model })
+      } catch {
+        console.warn('lookup model could not complete', { model })
+      }
     }
   }
 
-  const allowed = new Set((known.length ? known : [word]).map(normalizeTerm))
-  const term = parsed && allowed.has(normalizeTerm(parsed.term ?? '')) ? normalizeTerm(parsed.term) : word
-  if (!parsed?.contextMeaning) {
-    // 模型不可用或输出不合规：降级为词典义项，且不写长期缓存
-    return json({ ...dictionaryFallback(word, entries), reason: 'ai-unavailable' }, 200)
+  if (!parsed) {
+    return jsonResp({ ...dictionaryFallback(word, known, entries), reason: 'ai-unavailable' })
   }
 
+  const { term } = parsed
   const entry = pickDictEntry(entries, term)
   const wordEntry = pickDictEntry(entries, word)
   const result: LookupResult = {
@@ -275,8 +208,8 @@ export const onRequestPost: (context: {
     source: 'ai',
   }
 
-  const response = json(result, 200, CACHE_TTL_SECONDS)
+  const response = jsonResp(result, 200, CACHE_TTL_SECONDS)
   // waitUntil 是平台方法，必须保留 context 作为调用者，否则可能丢失 this 绑定。
-  context.waitUntil(cache.put(cacheKey, response.clone()))
+  if (cache) context.waitUntil(cache.put(cacheKey, response.clone()))
   return response
 }

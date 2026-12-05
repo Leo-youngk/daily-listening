@@ -125,6 +125,7 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
     isCustom: true,
     originalAudioUrl: ep.audioUrl || undefined,
     hasTranscript: ep.sentences.length > 0,
+    transcriptPartial: ep.transcriptPartial,
     youtubeId: ep.youtubeId,
   }
 }
@@ -168,6 +169,7 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
     feedUrl: video.sourceUrl,
     sentences: video.sentences.length ? video.sentences : (existing?.sentences ?? []),
     keywords: existing?.keywords ?? [],
+    transcriptPartial: video.sentences.length ? undefined : existing?.transcriptPartial,
     addedAt: existing?.addedAt ?? now,
     updatedAt: now,
   }
@@ -244,6 +246,7 @@ export async function saveCustomEpisodeTranscript(
   slug: string,
   sentences: Sentence[],
   keywords: Keyword[],
+  transcriptPartial?: boolean,
 ): Promise<void> {
   const existing = await db.customEpisodes.get(slug)
   if (!existing) return
@@ -253,6 +256,7 @@ export async function saveCustomEpisodeTranscript(
     duration: existing.duration > 0 ? existing.duration : Math.round(lastEnd),
     sentences,
     keywords,
+    transcriptPartial,
     updatedAt: Date.now(),
   })
   notifyCustomEpisodes()

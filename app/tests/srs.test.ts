@@ -83,7 +83,7 @@ describe('学习记录备份', () => {
     await db.reviews.clear()
     localStorage.clear()
     const first = await importBackup(text)
-    expect(first).toEqual({ cards: 1, reviews: 1 })
+    expect(first).toMatchObject({ cards: 1, reviews: 1 })
     expect((await db.cards.get('itch'))!.contexts[0].i).toBe(1)
     expect(JSON.parse(localStorage.getItem('dtl.settings')!).dailyNew).toBe(20)
 

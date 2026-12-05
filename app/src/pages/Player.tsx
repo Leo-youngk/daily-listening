@@ -685,7 +685,7 @@ export default function Player({ slug }: { slug: string }) {
         title: ep.title,
         duration: ep.duration,
       })
-      await saveCustomEpisodeTranscript(slug, result.sentences, result.keywords)
+      await saveCustomEpisodeTranscript(slug, result.sentences, result.keywords, result.partialClip)
       await p.refreshTalk(slug)
     } catch (err) {
       setTranscribeError(err instanceof Error ? err.message : 'AI 生成字幕失败，请稍后重试')
@@ -722,6 +722,7 @@ export default function Player({ slug }: { slug: string }) {
         </div>
       )}
       {p.notice && !p.error && <p role="status" className="player-notice">{p.notice}</p>}
+      {displayTalk?.transcriptPartial && <p className="player-notice">AI 字幕仅覆盖音频前段</p>}
     </>
   )
 
