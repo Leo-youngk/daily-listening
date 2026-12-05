@@ -25,10 +25,20 @@ function reportStorageError(key: string, error: unknown) {
   window.dispatchEvent(new CustomEvent(STORAGE_ERROR_EVENT, { detail: message }))
 }
 
+const jsonCache = new Map<string, { raw: string; value: unknown }>()
+
 function read<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
+    if (!raw) {
+      jsonCache.delete(key)
+      return fallback
+    }
+    const hit = jsonCache.get(key)
+    if (hit && hit.raw === raw) return hit.value as T
+    const parsed = JSON.parse(raw) as T
+    jsonCache.set(key, { raw, value: parsed })
+    return parsed
   } catch {
     return fallback
   }
@@ -36,7 +46,9 @@ function read<T>(key: string, fallback: T): T {
 
 function write(key: string, val: unknown): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(val))
+    const raw = JSON.stringify(val)
+    localStorage.setItem(key, raw)
+    jsonCache.set(key, { raw, value: val })
     window.dispatchEvent(new CustomEvent('dtl-storage', { detail: key }))
     return true
   } catch (error) {

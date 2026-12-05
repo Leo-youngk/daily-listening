@@ -17,9 +17,8 @@ function buildSha(): string {
 
 /**
  * 本地开发没有 Pages Functions（线上 /audio/* 由 functions/audio 读 R2）。
- * 这里把 /audio/v1/... 映射到本机的真实文件：整集音频用 public/audio 的源文件
- * （本地没有转码后的标准音质 MP3，两档都用同一集的 m4a 源文件），切句原声用 media-build/clips。
- * 只在 vite dev 生效，不进构建产物。
+ * 这里把 /audio/v1/... 映射到本机的真实文件：整集音频用 public/audio 的源文件，
+ * 切句原声用 media-build/clips。只在 vite dev 生效，不进构建产物。
  */
 function localAudio(): Plugin {
   const root = fileURLToPath(new URL('..', import.meta.url)).replace(/\\/g, '/')
@@ -48,8 +47,6 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      // 旧版页面没有可靠的更新提示，prompt 模式会让新 SW 永久停在 waiting，
-      // 最终继续运行已经移除的第三方词典代码。自动接管后由注册器刷新到同一套资源。
       registerType: 'autoUpdate',
       injectRegister: null,
       strategies: 'injectManifest',
@@ -58,7 +55,7 @@ export default defineConfig({
       manifest: {
         name: '每日听力',
         short_name: '每日听力',
-        description: '英语学习播客精听 + 六级背词：每个单词都用节目里的真人原声来背',
+        description: '英语学习播客精听 + 原版英文书阅读 + 六级 FSRS 背词与 AI 伴学',
         theme_color: '#FFFFFF',
         background_color: '#FFFFFF',
         display: 'standalone',
@@ -66,13 +63,10 @@ export default defineConfig({
         icons: [
           { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-          // maskable 必须是单独一张：内容压进 80% 安全圆，否则 Android 圆形遮罩会咬掉耳朵
           { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       injectManifest: {
-        // 不能收 json：sync_dist 之后 dist 里有 300+ 素材和 400+ 词典分片，
-        // 全预缓存会让首屏装几十兆，这两类改走 runtimeCaching
         globPatterns: ['**/*.{js,css,html,webmanifest}'],
       },
       devOptions: { enabled: false },
@@ -85,11 +79,28 @@ export default defineConfig({
     },
   },
   build: {
-    // 素材目录（音频/数据/图标）体量大且后台还在下载，
-    // 构建不自动拷贝，由 scripts/sync_dist.py 在抓取完成后同步
     copyPublicDir: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) return 'vendor-react'
+          if (id.includes('node_modules/dexie') || id.includes('node_modules/ts-fsrs')) return 'vendor-data'
+          if (id.includes('node_modules/radix-ui') || id.includes('node_modules/lucide-react')) return 'vendor-ui'
+          if (id.includes('node_modules/fflate')) return 'vendor-epub'
+        },
+      },
+    },
   },
   server: {
+    host: '0.0.0.0',
+    port: 3000,
+    strictPort: true,
+    allowedHosts: true,
     fs: { allow: ['..'] },
+  },
+  preview: {
+    host: '0.0.0.0',
+    port: 3000,
+    allowedHosts: true,
   },
 })

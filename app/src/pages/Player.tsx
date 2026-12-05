@@ -7,8 +7,8 @@ import { loadSettings, saveSettings, toggleFavorite, isFavorite } from '../lib/s
 import type { Sentence, Settings } from '../lib/types'
 import { fmtTime } from '../lib/format'
 import {
-  ChevronDownIcon, EllipsisIcon, ExternalLinkIcon, HeartIcon, MinusIcon, PauseIcon, PlayIcon, PlusIcon,
-  SkipBackIcon, SkipForwardIcon,
+  ChevronDownIcon, EllipsisIcon, ExternalLinkIcon, HeartIcon, Loader2Icon, MinusIcon, PauseIcon, PlayIcon, PlusIcon,
+  SkipBackIcon, SkipForwardIcon, SparklesIcon,
 } from 'lucide-react'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
@@ -32,6 +32,11 @@ import { isMastered } from '../lib/srs'
 import { loadWordbookMap } from '../lib/wordbook'
 import type { BookWord } from '../lib/wordbook'
 import { showName } from '../lib/types'
+import SentenceAiSheet from '../components/SentenceAiSheet'
+import type { SentenceTarget } from '../components/SentenceAiSheet'
+import { transcribePodcastEpisode } from '../lib/ai'
+import { getCustomEpisode, saveCustomEpisodeTranscript } from '../lib/podcasts'
+import YouTubeEmbed from '../components/YouTubeEmbed'
 
 /** 字幕标注：在学的词铺底色，没学过的六级词加虚下划线；键是 normalizeTerm 后的表面形式 */
 type WordMarks = Map<string, 'learning' | 'new'>
@@ -108,7 +113,7 @@ function markClass(mark?: 'learning' | 'new') {
   return mark ? ` is-${mark}` : ''
 }
 
-const SentenceRow = memo(function SentenceRow({ s, active, scale, hideZh, marks, onSeek, onWord, onPrefetch }: {
+const SentenceRow = memo(function SentenceRow({ s, active, scale, hideZh, marks, onSeek, onWord, onPrefetch, onExplain }: {
   s: Sentence
   active: boolean
   scale: number
@@ -117,6 +122,7 @@ const SentenceRow = memo(function SentenceRow({ s, active, scale, hideZh, marks,
   onSeek: (s: Sentence) => void
   onWord: (wordIndex: number, sentence: Sentence) => void
   onPrefetch: (wordIndex: number, sentence: Sentence) => void
+  onExplain: (s: Sentence) => void
 }) {
   return (
     <div
@@ -132,7 +138,18 @@ const SentenceRow = memo(function SentenceRow({ s, active, scale, hideZh, marks,
       >
         {fmtTime(s.start)}
       </button>
-      <TokenizedText text={s.en} scale={scale} sentence={s} marks={marks} onWord={onWord} onPrefetch={onPrefetch} />
+      <div className="subtitle-sentence-head">
+        <TokenizedText text={s.en} scale={scale} sentence={s} marks={marks} onWord={onWord} onPrefetch={onPrefetch} />
+        <button
+          type="button"
+          className="subtitle-ai-btn"
+          onClick={e => { e.stopPropagation(); onExplain(s) }}
+          aria-label="AI 解析并收藏本句"
+          title="AI 拆解难句"
+        >
+          析
+        </button>
+      </div>
       {!hideZh && s.zh && (
         <p lang="zh-CN" className="subtitle-translation" style={{ fontSize: `${15 * scale}px` }}>
           {s.zh}
@@ -150,7 +167,7 @@ interface TranscriptHandle {
  * 长文稿只挂载可见句子与上下各 8 句；滚动不会重建整篇，也不用布局几千个离屏段落。
  * 每句按真实双语高度测量，保留逐词查词与高亮；远距离跳转由索引定位并校准高度。
  */
-const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, hideZh, marks, onSeek, onWord, onPrefetch, onRowsRendered, rootRef, ref }: {
+const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, hideZh, marks, onSeek, onWord, onPrefetch, onExplain, onRowsRendered, rootRef, ref }: {
   ref: Ref<TranscriptHandle>
   rootRef: RefObject<HTMLElement | null>
   sentences: Sentence[]
@@ -161,6 +178,7 @@ const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, 
   onSeek: (s: Sentence) => void
   onWord: (wordIndex: number, sentence: Sentence) => void
   onPrefetch: (wordIndex: number, sentence: Sentence) => void
+  onExplain: (s: Sentence) => void
   onRowsRendered: () => void
 }) {
   const listRef = useRef<HTMLDivElement>(null)
@@ -273,6 +291,7 @@ const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, 
               onSeek={onSeek}
               onWord={onWord}
               onPrefetch={onPrefetch}
+              onExplain={onExplain}
             />
           </div>
         ))}
@@ -341,6 +360,9 @@ export default function Player({ slug }: { slug: string }) {
   const position = usePlayerPosition()
   const [settings, setSettings] = useState(loadSettings)
   const [dict, setDict] = useState<DictTarget | null>(null)
+  const [sentenceTarget, setSentenceTarget] = useState<SentenceTarget | null>(null)
+  const [transcribing, setTranscribing] = useState(false)
+  const [transcribeError, setTranscribeError] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showWords, setShowWords] = useState(false)
   const [scrubbing, setScrubbing] = useState(false)
@@ -364,7 +386,7 @@ export default function Player({ slug }: { slug: string }) {
   follow.current = {
     playing: p.playing,
     enabled: settings.autoScroll,
-    blocked: !!dict || showSettings || showWords || scrubbing || view !== 'text',
+    blocked: !!dict || !!sentenceTarget || showSettings || showWords || scrubbing || view !== 'text',
   }
   const followPosition = useRef({ idx: -1, line: -1 })
   const resumeAfterSentence = useRef(-1)
@@ -640,6 +662,37 @@ export default function Player({ slug }: { slug: string }) {
   const handlePrefetch = useCallback((wordIndex: number, sen: Sentence) => {
     prefetchLookup(sen.en, wordIndex)
   }, [])
+  const handleExplainSentence = useCallback((sen: Sentence) => {
+    setSentenceTarget({
+      sentence: sen.en,
+      sourceType: 'podcast',
+      sourceId: slug,
+      sourceTitle: displayTalk?.title || slug,
+    })
+  }, [slug, displayTalk?.title])
+
+  const handleGenerateSubtitles = useCallback(async () => {
+    if (transcribing) return
+    setTranscribing(true)
+    setTranscribeError(null)
+    try {
+      const ep = await getCustomEpisode(slug)
+      if (!ep) throw new Error('未找到导入播客记录')
+      const result = await transcribePodcastEpisode({
+        audioUrl: ep.audioUrl || undefined,
+        audioBlob: ep.localAudioBlob,
+        mimeType: ep.localAudioMime,
+        title: ep.title,
+        duration: ep.duration,
+      })
+      await saveCustomEpisodeTranscript(slug, result.sentences, result.keywords)
+      await p.refreshTalk(slug)
+    } catch (err) {
+      setTranscribeError(err instanceof Error ? err.message : 'AI 生成字幕失败，请稍后重试')
+    } finally {
+      setTranscribing(false)
+    }
+  }, [slug, transcribing, p])
 
   const cycleRate = () => {
     const next = QUICK_RATES[(QUICK_RATES.indexOf(settings.rate) + 1) % QUICK_RATES.length] ?? 1
@@ -722,11 +775,33 @@ export default function Player({ slug }: { slug: string }) {
         </button>
       </header>
 
+      {/* YouTube 同步播放器：切换「播放 / 文稿」时不卸载，持续同步音频与双语字幕 */}
+      {displayTalk?.youtubeId && (
+        <div className={view === 'play' ? 'px-4 pt-3' : 'yt-mini-bar'}>
+          <div className={view === 'play' ? 'player-now-art' : 'yt-mini-frame'}>
+            <YouTubeEmbed
+              videoId={displayTalk.youtubeId}
+              initialRate={settings.rate}
+              onRegister={p.registerYoutubeBridge}
+              onStateChange={p.onYoutubeState}
+            />
+          </div>
+          {view === 'text' && (
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-[var(--color-ink)] truncate">{displayTalk.title}</p>
+              <p className="text-[11px] text-[var(--color-sub)] truncate mt-0.5">{showName(displayTalk)}</p>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 播放：封面 · 标题 · 大按钮 */}
       {view === 'play' && <section className="player-now overflow-y-auto no-scrollbar vertical-scroll" aria-label="正在播放">
-        <div className="player-now-art">
-          <Cover src={displayTalk?.cover} className="player-now-cover" alt="" />
-        </div>
+        {!displayTalk?.youtubeId && (
+          <div className="player-now-art">
+            <Cover src={displayTalk?.cover} className="player-now-cover" alt="" />
+          </div>
+        )}
         <div className="player-now-head">
           <div className="min-w-0 flex-1">
             <h1 className="player-now-title" tabIndex={-1}>{displayTalk?.title ?? '加载中…'}</h1>
@@ -750,6 +825,22 @@ export default function Player({ slug }: { slug: string }) {
             hideZh={settings.hideZh}
             onOpen={openText}
           />
+        ) : talk?.isCustom ? (
+          <div className="player-ai-sub-card">
+            <div className="player-ai-sub-copy">
+              <strong>还没有双语字幕</strong>
+              <p>点击即可用 AI 听译音频，自动生成带时间轴的中英对照字幕与核心生词。</p>
+            </div>
+            <button
+              type="button"
+              className="pill-button is-small"
+              onClick={() => void handleGenerateSubtitles()}
+              disabled={transcribing}
+            >
+              {transcribing ? <><Loader2Icon className="spin" /> 正在 AI 听译…</> : <><SparklesIcon /> AI 生成双语字幕</>}
+            </button>
+            {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
+          </div>
         ) : (
           <div className="now-line skeleton" aria-hidden />
         )}
@@ -778,7 +869,24 @@ export default function Player({ slug }: { slug: string }) {
         className="subtitle-scroll min-h-0 flex-1 overflow-y-auto no-scrollbar vertical-scroll"
       >
         {status}
-        {view === 'text' && talk && <SubtitleList
+        {view === 'text' && talk && sentences.length === 0 && talk.isCustom && (
+          <div className="player-ai-sub-card is-text-view">
+            <div className="player-ai-sub-copy">
+              <strong>为这期导入播客生成双语字幕</strong>
+              <p>AI 将直接听译音频内容，生成带时间轴的英文原稿、中文意译及重点词汇，生成后即可逐词查词和难句拆解。</p>
+            </div>
+            <button
+              type="button"
+              className="pill-button"
+              onClick={() => void handleGenerateSubtitles()}
+              disabled={transcribing}
+            >
+              {transcribing ? <><Loader2Icon className="spin" /> AI 听译与时间轴对齐中…</> : <><SparklesIcon /> 一键生成双语字幕</>}
+            </button>
+            {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
+          </div>
+        )}
+        {view === 'text' && talk && sentences.length > 0 && <SubtitleList
           key={talk.slug}
           ref={transcriptRef}
           rootRef={scrollBoxRef}
@@ -790,6 +898,7 @@ export default function Player({ slug }: { slug: string }) {
           onSeek={handleSeek}
           onWord={handleWord}
           onPrefetch={handlePrefetch}
+          onExplain={handleExplainSentence}
           onRowsRendered={invalidateWords}
         />}
       </main>
@@ -891,6 +1000,7 @@ export default function Player({ slug }: { slug: string }) {
       </Sheet>
 
       {dict && <DictPanel target={dict} onClose={() => setDict(null)} />}
+      {sentenceTarget && <SentenceAiSheet target={sentenceTarget} onClose={() => setSentenceTarget(null)} />}
       {showWords && talk && <EpisodeWords talk={talk} onClose={() => setShowWords(false)} />}
     </div>
   )

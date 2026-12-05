@@ -10,6 +10,7 @@ import { useCards } from '../hooks/useCards'
 import { navigate } from '../hooks/useHashRoute'
 import { isFinished, loadFavorites, loadProgress, loadStats, streakDays, saveSettings, loadSettings } from '../lib/storage'
 import TalkCard from '../components/TalkCard'
+import { IosLargeHeader } from '../components/ios/IosWidgets'
 import type { Settings } from '../lib/types'
 import { fmtBytes } from '../lib/format'
 import { reviewStats } from '../lib/srs'
@@ -324,6 +325,7 @@ function MeHome() {
 
   return (
     <div className="page me-page tab-top">
+      <IosLargeHeader title="我的" />
       <section className="me-card">
         <div className="me-stats">
           {[

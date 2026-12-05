@@ -1,4 +1,4 @@
-export type Series = 'bbc' | 'curious' | 'thinking' | 'featured'
+export type Series = 'bbc' | 'curious' | 'thinking' | 'featured' | 'imported'
 
 export interface SeriesInfo {
   key: Series
@@ -14,6 +14,7 @@ export const SERIES: SeriesInfo[] = [
   { key: 'thinking', name: 'Thinking in English', tab: 'Thinking' },
   // 用户点名的长播客，每期来自不同节目，节目名见 ManifestItem.show
   { key: 'featured', name: '精选', tab: '精选' },
+  { key: 'imported', name: '我的导入', tab: '导入' },
 ]
 
 export const seriesInfo = (key: Series): SeriesInfo => SERIES.find(s => s.key === key) ?? SERIES[0]
@@ -28,7 +29,7 @@ export interface ManifestItem {
   slug: string
   title: string
   speaker: string
-  /** 原节目名，只有精选各期有 */
+  /** 原节目名，只有精选或用户导入播客有 */
   show?: string
   category: Series
   /** 发布日期 YYYY-MM-DD */
@@ -42,6 +43,14 @@ export interface ManifestItem {
   cet6: number
   /** 本集超纲词（去重）数：不在中高考/四六级词表且词频 5000 名以后 */
   hard: number
+  /** 是否为用户导入的外部/本地播客 */
+  isCustom?: boolean
+  /** 外部播客原始音频 URL（用于 AI 转写） */
+  originalAudioUrl?: string
+  /** 外部播客是否已生成双语字幕 */
+  hasTranscript?: boolean
+  /** 导入的 YouTube 11 位视频 ID */
+  youtubeId?: string
 }
 
 export interface Sentence {
@@ -73,6 +82,9 @@ export interface ProgressMap {
   [slug: string]: { pos: number; duration: number; updatedAt: number }
 }
 
+export type ReaderTheme = 'white' | 'paper' | 'dark'
+export type ReaderFont = 'serif' | 'sans'
+
 export interface Settings {
   rate: number
   fontScale: number
@@ -90,6 +102,14 @@ export interface Settings {
   markWords: boolean
   /** 播放页停在"播放"（封面 + 大按钮）还是"文稿"（双语字幕） */
   playerView: 'play' | 'text'
+  /** 电子书阅读器底色主题 */
+  readerTheme: ReaderTheme
+  /** 电子书阅读器英文字体 */
+  readerFont: ReaderFont
+  /** 电子书阅读器字号（px） */
+  readerFontSize: number
+  /** 电子书阅读器行高倍数 */
+  readerLineHeight: number
 }
 
 export type AudioQuality = 'standard' | 'high'
@@ -106,4 +126,8 @@ export const DEFAULT_SETTINGS: Settings = {
   retention: 0.9,
   markWords: true,
   playerView: 'play',
+  readerTheme: 'paper',
+  readerFont: 'serif',
+  readerFontSize: 19,
+  readerLineHeight: 1.8,
 }

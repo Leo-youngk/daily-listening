@@ -66,3 +66,20 @@ export function NotesIcon(props: IconProps) {
     </svg>
   )
 }
+
+/** 底栏「阅读」：极简竖版书脊 + 书签，和「单词」的展开词本形成区分 */
+export function ReadBookIcon({ active, ...props }: TabIconProps) {
+  return active ? (
+    <svg viewBox="0 0 24 24" aria-hidden {...props}>
+      <rect x="4.5" y="3.2" width="15" height="17.6" rx="2.6" fill="currentColor" />
+      <path d="M8.5 3.2v17.6" strokeWidth={1.6} style={{ stroke: 'var(--color-float)' }} />
+      <path d="M13 3.2v6.6l2.1-1.6 2.1 1.6V3.2" fill="var(--color-float)" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 24 24" aria-hidden {...stroke} {...props}>
+      <rect x="4.8" y="3.5" width="14.4" height="17" rx="2.4" />
+      <path d="M8.6 3.5v17" />
+      <path d="M12.8 3.5v6.4l1.9-1.4 1.9 1.4V3.5" />
+    </svg>
+  )
+}

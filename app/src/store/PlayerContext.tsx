@@ -13,8 +13,20 @@ import { isFinished, loadProgress, loadSettings, recordListen, saveProgress, sav
 import { fetchJson } from '../lib/http'
 import { sentenceAt as findSentence } from '../lib/timeline'
 import { cacheTalkForReplay, offlineSourceForTalk, prepareOfflineSource, setAudioCachePlayback } from '../lib/offline'
+import { db, EPISODES_EVENT } from '../lib/db'
+import { customEpisodeToManifestItem, listCustomEpisodes, loadCustomEpisodeTalk } from '../lib/podcasts'
 
 export type LoopMode = 0 | 1 | 3 | 999
+
+export interface YoutubeBridge {
+  videoId: string
+  play: () => void
+  pause: () => void
+  seekTo: (time: number) => void
+  setRate: (rate: number) => void
+  getTime: () => number
+  getDuration: () => number
+}
 
 interface PlayerState {
   manifest: ManifestItem[]
@@ -47,6 +59,18 @@ interface PlayerState {
   setSubtitleOffset: (seconds: number) => void
   /** 已扣掉字幕偏移的播放位置，供词级高亮的 rAF 循环逐帧读取（不走 React state） */
   getSubtitleTime: () => number
+  /** 刷新当前正在播放的导入播客（如 AI 生成双语字幕完成后） */
+  refreshTalk: (target?: string) => Promise<void>
+  /** YouTube 内嵌视频桥接注册（供 Player.tsx 挂载 YouTubeEmbed 时调用） */
+  registerYoutubeBridge: (bridge: YoutubeBridge | null) => void
+  onYoutubeState: (state: {
+    playing: boolean
+    buffering: boolean
+    time?: number
+    duration?: number
+    ended?: boolean
+    error?: string | null
+  }) => void
 }
 
 interface PlayerClockState {
@@ -131,7 +155,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     element.preload = 'metadata'
     return element
   })
-  const [manifest, setManifest] = useState<ManifestItem[]>([])
+  const [builtinManifest, setBuiltinManifest] = useState<ManifestItem[]>([])
+  const [customManifest, setCustomManifest] = useState<ManifestItem[]>([])
   const [manifestReady, setManifestReady] = useState(false)
   const [manifestError, setManifestError] = useState<string | null>(null)
   const [manifestReload, setManifestReload] = useState(0)
@@ -158,13 +183,49 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const requestRef = useRef<{ id: number; controller: AbortController } | null>(null)
   const listenPositionRef = useRef<number | null>(null)
   const listenPendingRef = useRef(0)
+  const youtubeModeRef = useRef(false)
+  const ytBridgeRef = useRef<YoutubeBridge | null>(null)
+  const ytPlayingRef = useRef(false)
 
   const reloadManifest = useCallback(() => setManifestReload(value => value + 1), [])
 
+  // 1) 加载本地导入的播客，并监听变更实时刷新
+  useEffect(() => {
+    let alive = true
+    const loadCustom = () => {
+      listCustomEpisodes()
+        .then(eps => {
+          if (!alive) return
+          setCustomManifest(eps.map(customEpisodeToManifestItem))
+        })
+        .catch(() => { /* ignore */ })
+    }
+    loadCustom()
+    window.addEventListener(EPISODES_EVENT, loadCustom)
+    return () => {
+      alive = false
+      window.removeEventListener(EPISODES_EVENT, loadCustom)
+    }
+  }, [])
+
+  // 2) SWR 模式加载内置节目清单：优先秒出 IndexedDB 缓存，后台静默刷新
   useEffect(() => {
     const controller = new AbortController()
-    setManifestReady(false)
+    let hydratedFromCache = false
     setManifestError(null)
+
+    if (typeof indexedDB !== 'undefined') {
+      void db.aiCache.get('manifest:v1').then(cached => {
+        if (controller.signal.aborted || !cached?.value) return
+        const parsed = cached.value as ManifestItem[]
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          hydratedFromCache = true
+          setBuiltinManifest(parsed)
+          setManifestReady(true)
+        }
+      }).catch(() => { /* ignore */ })
+    }
+
     fetchJson<ManifestItem[]>('/data/manifest.json', {
       signal: controller.signal,
       timeoutMs: 15_000,
@@ -172,18 +233,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     })
       .then(data => {
         if (!Array.isArray(data) || data.length === 0) throw new Error('语料清单为空')
-        setManifest(data)
+        setBuiltinManifest(data)
+        setManifestError(null)
+        if (typeof indexedDB !== 'undefined') {
+          void db.aiCache.put({
+            key: 'manifest:v1',
+            value: data,
+            expiresAt: Date.now() + 7 * 86400_000,
+          }).catch(() => { /* ignore */ })
+        }
       })
       .catch(fetchError => {
         if (controller.signal.aborted) return
-        setManifest([])
-        setManifestError(fetchError instanceof Error ? fetchError.message : '语料清单加载失败')
+        if (!hydratedFromCache) {
+          setBuiltinManifest([])
+          setManifestError(fetchError instanceof Error ? fetchError.message : '语料清单加载失败')
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setManifestReady(true)
       })
     return () => controller.abort()
   }, [manifestReload])
+
+  const manifest = useMemo(
+    () => (customManifest.length ? [...customManifest, ...builtinManifest] : builtinManifest),
+    [customManifest, builtinManifest],
+  )
 
   const manifestBySlug = useMemo(
     () => new Map(manifest.map(item => [item.slug, item])),
@@ -195,14 +271,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [],
   )
 
-  const getSubtitleTime = useCallback(
-    () => (Number.isFinite(audio.currentTime) ? audio.currentTime : 0) - offsetRef.current,
-    [audio],
-  )
+  const getSubtitleTime = useCallback(() => {
+    if (youtubeModeRef.current && ytBridgeRef.current) {
+      return ytBridgeRef.current.getTime() - offsetRef.current
+    }
+    return (Number.isFinite(audio.currentTime) ? audio.currentTime : 0) - offsetRef.current
+  }, [audio])
 
   const updateClock = useCallback(() => {
-    const time = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
-    const duration = Number.isFinite(audio.duration) ? audio.duration : 0
+    const time = youtubeModeRef.current && ytBridgeRef.current
+      ? ytBridgeRef.current.getTime()
+      : (Number.isFinite(audio.currentTime) ? audio.currentTime : 0)
+    const duration = youtubeModeRef.current && ytBridgeRef.current
+      ? (ytBridgeRef.current.getDuration() || talkRef.current?.duration || 0)
+      : (Number.isFinite(audio.duration) ? audio.duration : 0)
     setClock(previous => {
       const currentIdx = sentenceAt(time - offsetRef.current)
       if (
@@ -253,7 +335,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       recordListen(wholeSeconds)
       listenPendingRef.current -= wholeSeconds
     }
-    return !slugRef.current || saveProgress(slugRef.current, audio.currentTime, audio.duration || 0)
+    const curTime = youtubeModeRef.current && ytBridgeRef.current
+      ? ytBridgeRef.current.getTime()
+      : audio.currentTime
+    const curDur = youtubeModeRef.current && ytBridgeRef.current
+      ? (ytBridgeRef.current.getDuration() || talkRef.current?.duration || 0)
+      : (audio.duration || 0)
+    return !slugRef.current || saveProgress(slugRef.current, curTime, curDur)
   }, [audio, sampleListenProgress])
 
   const updateCachePolicy = useCallback(() => {
@@ -319,27 +407,62 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     pendingSeekRef.current = startAt
     setClock({ time: startAt, duration: meta.duration || 0, currentIdx: -1 })
 
-    audio.playbackRate = rate
-    // 保持原生 URL，由 SW 直接读取本地片段；不把整集装进界面内存。
-    const resolvedOffline = offlineSourceForTalk(target, source, quality)
-    audio.src = resolvedOffline?.source ?? source
-    if (resolvedOffline && resolvedOffline.quality !== quality) {
-      setNotice(`未找到${quality === 'high' ? '高' : '标准'}音质的离线文件，已使用${resolvedOffline.quality === 'high' ? '高' : '标准'}音质`)
+    const isYoutube = source.startsWith('youtube://')
+    youtubeModeRef.current = isYoutube
+    ytPlayingRef.current = false
+    setPlaying(false)
+    setBuffering(false)
+
+    if (isYoutube) {
+      audio.removeAttribute('src')
+      audio.load()
+    } else {
+      audio.playbackRate = rate
+      // 保持原生 URL，由 SW 直接读取本地片段；不把整集装进界面内存。
+      const isBlobOrProxy = source.startsWith('blob:') || source.startsWith('/api/podcasts/audio-proxy')
+      const resolvedOffline = isBlobOrProxy ? null : offlineSourceForTalk(target, source, quality)
+      audio.src = resolvedOffline?.source ?? source
+      if (resolvedOffline && resolvedOffline.quality !== quality) {
+        setNotice(`未找到${quality === 'high' ? '高' : '标准'}音质的离线文件，已使用${resolvedOffline.quality === 'high' ? '高' : '标准'}音质`)
+      }
+      // 预挂时不播：preload=metadata 只让浏览器先拉索引和开头，点播放时几乎立刻出声
+      if (autoplay) startPlayback()
+      if (!isBlobOrProxy) {
+        cacheTalkForReplay(target, quality, source)
+        if (!autoplay) updateCachePolicy()
+        // 首次安装尚未被 SW 接管时，只为当前集准备 blob 兼容地址。
+        void prepareOfflineSource(target).then(() => {
+          if (navigator.serviceWorker?.controller || requestRef.current?.id !== request.id) return
+          const local = offlineSourceForTalk(target, source, quality)
+          if (!local || local.source === audio.src) return
+          const resume = !audio.paused
+          pendingSeekRef.current = pendingSeekRef.current ?? audio.currentTime
+          audio.src = local.source
+          if (resume) startPlayback()
+        }).catch(() => { /* 准备失败不影响在线播放 */ })
+      }
     }
-    // 预挂时不播：preload=metadata 只让浏览器先拉索引和开头，点播放时几乎立刻出声
-    if (autoplay) startPlayback()
-    cacheTalkForReplay(target, quality, source)
-    if (!autoplay) updateCachePolicy()
-    // 首次安装尚未被 SW 接管时，只为当前集准备 blob 兼容地址。
-    void prepareOfflineSource(target).then(() => {
-      if (navigator.serviceWorker?.controller || requestRef.current?.id !== request.id) return
-      const local = offlineSourceForTalk(target, source, quality)
-      if (!local || local.source === audio.src) return
-      const resume = !audio.paused
-      pendingSeekRef.current = pendingSeekRef.current ?? audio.currentTime
-      audio.src = local.source
-      if (resume) startPlayback()
-    }).catch(() => { /* 准备失败不影响在线播放 */ })
+
+    if (meta.isCustom) {
+      loadCustomEpisodeTalk(target)
+        .then(data => {
+          if (requestRef.current?.id !== request.id) return
+          if (!data) throw new Error('未找到本地导入的播客记录')
+          talkRef.current = data
+          setTalk(data)
+          updateClock()
+        })
+        .catch(fetchError => {
+          if (requestRef.current?.id !== request.id) return
+          talkRef.current = null
+          setTalk(null)
+          setError(fetchError instanceof Error ? fetchError.message : '播客加载失败')
+        })
+        .finally(() => {
+          if (requestRef.current?.id === request.id) setLoading(false)
+        })
+      return
+    }
 
     fetchJson<TalkData>(`/data/${encodeURIComponent(target)}.json`, {
       signal: request.controller.signal,
@@ -365,6 +488,59 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (requestRef.current?.id === request.id) setLoading(false)
       })
   }, [audio, flushListenProgress, manifestBySlug, quality, rate, startPlayback, updateClock, updateCachePolicy])
+
+  const refreshTalk = useCallback(async (target?: string) => {
+    const activeSlug = target || slugRef.current
+    if (!activeSlug) return
+    const meta = manifestBySlug.get(activeSlug)
+    if (!meta?.isCustom && !talkRef.current?.isCustom) return
+    const updated = await loadCustomEpisodeTalk(activeSlug)
+    if (updated && slugRef.current === activeSlug) {
+      talkRef.current = updated
+      setTalk(updated)
+      updateClock()
+    }
+  }, [manifestBySlug, updateClock])
+
+  const registerYoutubeBridge = useCallback((bridge: YoutubeBridge | null) => {
+    ytBridgeRef.current = bridge
+    if (bridge && youtubeModeRef.current) {
+      bridge.setRate(rate)
+      if (pendingSeekRef.current !== null && pendingSeekRef.current > 0) {
+        bridge.seekTo(pendingSeekRef.current)
+        pendingSeekRef.current = null
+      }
+      updateClock()
+    }
+  }, [rate, updateClock])
+
+  const onYoutubeState = useCallback((state: {
+    playing: boolean
+    buffering: boolean
+    time?: number
+    duration?: number
+    ended?: boolean
+    error?: string | null
+  }) => {
+    if (!youtubeModeRef.current) return
+    if (state.error !== undefined) setError(state.error)
+    if (state.ended) {
+      ytPlayingRef.current = false
+      setPlaying(false)
+      setBuffering(false)
+      flushListenProgress()
+    } else if (state.buffering) {
+      setBuffering(true)
+    } else if (state.playing !== ytPlayingRef.current) {
+      ytPlayingRef.current = state.playing
+      setPlaying(state.playing)
+      setBuffering(false)
+      if (!state.playing) flushListenProgress()
+    }
+    if (state.time !== undefined || state.duration !== undefined) {
+      updateClock()
+    }
+  }, [flushListenProgress, updateClock])
 
   useEffect(() => {
     const applyPendingSeek = () => {
@@ -466,7 +642,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (loopRef.current !== 0 && loopSentence && getSubtitleTime() >= loopSentence.end) {
         if (loopRef.current === 999 || loopLeftRef.current > 0) {
           if (loopRef.current !== 999) loopLeftRef.current -= 1
-          audio.currentTime = loopSentence.start + offsetRef.current
+          const targetTime = loopSentence.start + offsetRef.current
+          if (youtubeModeRef.current && ytBridgeRef.current) ytBridgeRef.current.seekTo(targetTime)
+          else audio.currentTime = targetTime
         } else {
           loopRef.current = 0
           loopSentenceRef.current = -1
@@ -500,28 +678,53 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [audio, flushListenProgress])
 
   const toggle = useCallback(() => {
+    if (youtubeModeRef.current && ytBridgeRef.current) {
+      if (ytPlayingRef.current) ytBridgeRef.current.pause()
+      else ytBridgeRef.current.play()
+      return
+    }
     if (audio.paused) startPlayback()
     else audio.pause()
   }, [audio, startPlayback])
 
-  const pause = useCallback(() => audio.pause(), [audio])
+  const pause = useCallback(() => {
+    if (youtubeModeRef.current && ytBridgeRef.current) {
+      ytBridgeRef.current.pause()
+      return
+    }
+    audio.pause()
+  }, [audio])
 
   const seek = useCallback((time: number) => {
     const requestedTime = Number.isFinite(time) ? time : 0
-    const safeTime = Math.max(0, Math.min(requestedTime, audio.duration || requestedTime))
+    const maxDur = youtubeModeRef.current && ytBridgeRef.current
+      ? (ytBridgeRef.current.getDuration() || talkRef.current?.duration || requestedTime)
+      : (audio.duration || requestedTime)
+    const safeTime = Math.max(0, Math.min(requestedTime, maxDur))
     const targetSentence = sentenceAt(safeTime - offsetRef.current)
     // 用户主动跳句/拖进度时，单句循环应跟随新的句子，不能下一帧跳回旧句。
     if (loopRef.current !== 0 && targetSentence >= 0 && targetSentence !== loopSentenceRef.current) {
       loopSentenceRef.current = targetSentence
       loopLeftRef.current = loopRef.current === 999 ? 0 : loopRef.current
     }
-    if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) pendingSeekRef.current = safeTime
-    else audio.currentTime = safeTime
+    if (youtubeModeRef.current) {
+      if (ytBridgeRef.current) ytBridgeRef.current.seekTo(safeTime)
+      else pendingSeekRef.current = safeTime
+    } else if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) {
+      pendingSeekRef.current = safeTime
+    } else {
+      audio.currentTime = safeTime
+    }
     setAudioCachePlayback(slugRef.current, false, true)
     setClock(previous => ({ ...previous, time: safeTime, currentIdx: targetSentence }))
   }, [audio, sentenceAt])
 
-  const skip = useCallback((delta: number) => seek(audio.currentTime + delta), [audio, seek])
+  const skip = useCallback((delta: number) => {
+    const base = youtubeModeRef.current && ytBridgeRef.current
+      ? ytBridgeRef.current.getTime()
+      : audio.currentTime
+    seek(base + delta)
+  }, [audio, seek])
 
   /**
    * 打开一集：已经是当前这集且加载好了，就只跳到指定位置 / 接着播，
@@ -530,6 +733,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const playTalk = useCallback((target: string, at?: number) => {
     if (target === slugRef.current && talkRef.current && !audio.error) {
       if (at !== undefined && Number.isFinite(at)) seek(at)
+      if (youtubeModeRef.current && ytBridgeRef.current) {
+        if (!ytPlayingRef.current) ytBridgeRef.current.play()
+        return
+      }
       if (audio.paused) startPlayback()
       return
     }
@@ -555,6 +762,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const setRate = useCallback((nextRate: number) => {
     audio.playbackRate = nextRate
+    if (youtubeModeRef.current && ytBridgeRef.current) ytBridgeRef.current.setRate(nextRate)
     setRateState(nextRate)
   }, [audio])
 
@@ -577,7 +785,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const sentence = talkRef.current?.sentences[index]
     loopSentenceRef.current = index
     if (sentence) {
-      audio.currentTime = sentence.start + offsetRef.current
+      const targetTime = sentence.start + offsetRef.current
+      if (youtubeModeRef.current && ytBridgeRef.current) ytBridgeRef.current.seekTo(targetTime)
+      else audio.currentTime = targetTime
       updateClock()
     }
   }, [audio, getSubtitleTime, sentenceAt, updateClock])
@@ -603,6 +813,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     setQualityState(nextQuality)
     saveSettings({ audioQuality: nextQuality })
+    if (source.startsWith('youtube://')) return
     const position = audio.currentTime
     const shouldResume = !audio.paused
     pendingSeekRef.current = position
@@ -628,12 +839,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     manifest, manifestReady, manifestError, reloadManifest, slug, talk, loading, playing,
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
-    subtitleOffset, setSubtitleOffset, getSubtitleTime,
+    subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
+    registerYoutubeBridge, onYoutubeState,
   }), [
     manifest, manifestReady, manifestError, reloadManifest, slug, talk, loading, playing,
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
-    subtitleOffset, setSubtitleOffset, getSubtitleTime,
+    subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
+    registerYoutubeBridge, onYoutubeState,
   ])
   const actions = useMemo<PlayerActions>(() => ({ playTalk, flushProgress: flushListenProgress }), [playTalk, flushListenProgress])
   const catalog = useMemo<CatalogState>(() => ({

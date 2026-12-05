@@ -1,4 +1,4 @@
-import { Activity, useEffect, useMemo, useState } from 'react'
+import { Activity, Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useHashRoute, parseRoute } from './hooks/useHashRoute'
 import { pruneEpisodes } from './lib/storage'
 import { importLegacyVocab } from './lib/migrate'
@@ -15,10 +15,21 @@ import Review from './pages/Review'
 import Me from './pages/Me'
 import TabPage from './components/TabPage'
 
-const TAB_PAGES = new Set(['programs', 'words', 'me'])
+const Books = lazy(() => import('./pages/Books'))
+const BookReader = lazy(() => import('./pages/BookReader'))
+
+const TAB_PAGES = new Set(['programs', 'books', 'words', 'me'])
 /** 全屏页盖在 Tab 页上面（导航栈）：下面的列表不卸载，返回时位置、已展开条数、筛选与搜索词都还在 */
-const OVERLAY_PAGES = new Set(['talk', 'review', 'word'])
+const OVERLAY_PAGES = new Set(['talk', 'review', 'word', 'book'])
 const HOME = parseRoute('/')
+
+function RouteFallback() {
+  return (
+    <div className="route-fallback" aria-busy="true">
+      <span className="route-fallback-dot" />
+    </div>
+  )
+}
 
 export default function App() {
   const hash = useHashRoute()
@@ -37,7 +48,20 @@ export default function App() {
     importLegacyVocab().catch(error => console.error('legacy vocab import failed', error))
   }, [])
 
-  // 节目换代：清掉已下架节目的进度与收藏
+  // 空闲时静默预热阅读模块，切换 Tab / 打开书架零等待
+  useEffect(() => {
+    const prefetch = () => {
+      void import('./pages/Books')
+    }
+    if ('requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(prefetch, { timeout: 2000 })
+      return () => window.cancelIdleCallback(id)
+    }
+    const id = setTimeout(prefetch, 600)
+    return () => clearTimeout(id)
+  }, [])
+
+  // 节目换代：清掉已下架节目的进度与收藏（已包含自定义导入的播客 slug）
   useEffect(() => {
     if (manifest.length) pruneEpisodes(new Set(manifest.map(item => item.slug)))
   }, [manifest])
@@ -50,6 +74,13 @@ export default function App() {
         <Activity mode={tab === 'programs' && !overlay ? 'visible' : 'hidden'}>
           <TabPage pageKey="programs" active={tab === 'programs' && !overlay}>
             <Programs query={tab === 'programs' ? shell.query : undefined} />
+          </TabPage>
+        </Activity>
+        <Activity mode={tab === 'books' && !overlay ? 'visible' : 'hidden'}>
+          <TabPage pageKey="books" active={tab === 'books' && !overlay}>
+            <Suspense fallback={<RouteFallback />}>
+              <Books />
+            </Suspense>
           </TabPage>
         </Activity>
         <Activity mode={tab === 'words' && !overlay ? 'visible' : 'hidden'}>
@@ -74,6 +105,10 @@ export default function App() {
         <div className="app-overlay">
           {route.page === 'talk' ? (
             <Player key={route.param} slug={route.param} />
+          ) : route.page === 'book' ? (
+            <Suspense fallback={<RouteFallback />}>
+              <BookReader key={route.param} bookId={decodeURIComponent(route.param)} />
+            </Suspense>
           ) : route.page === 'review' ? (
             <Review />
           ) : (

@@ -88,18 +88,19 @@ export async function addToReview(input: CardInput): Promise<'added' | 'merged'>
   const existing = await db.cards.get(input.term)
   if (existing) {
     const reopened = existing.status === 'known'
-    await db.cards.put({
+    const nextCard: CardRecord = {
       ...existing,
       ...(reopened ? { ...fromFsrs(createEmptyCard(new Date(now))), status: 'learning' as const, addedAt: now } : {}),
       meaning: input.context?.meaning || existing.meaning || input.meaning,
       phonetic: existing.phonetic || input.phonetic,
       contexts: mergeContexts(existing.contexts, input.context),
       updatedAt: now,
-    })
-    notifyCards()
+    }
+    await db.cards.put(nextCard)
+    notifyCards({ type: 'upsert', card: nextCard })
     return reopened ? 'added' : 'merged'
   }
-  await db.cards.put({
+  const nextCard: CardRecord = {
     term: input.term,
     kind: input.kind,
     inBook: input.inBook,
@@ -110,8 +111,9 @@ export async function addToReview(input: CardInput): Promise<'added' | 'merged'>
     contexts: input.context ? [input.context] : [],
     addedAt: now,
     updatedAt: now,
-  })
-  notifyCards()
+  }
+  await db.cards.put(nextCard)
+  notifyCards({ type: 'upsert', card: nextCard })
   return 'added'
 }
 
@@ -119,7 +121,7 @@ export async function addToReview(input: CardInput): Promise<'added' | 'merged'>
 export async function markKnown(input: CardInput): Promise<void> {
   const now = Date.now()
   const existing = await db.cards.get(input.term)
-  await db.cards.put({
+  const nextCard: CardRecord = {
     ...(existing ?? {
       term: input.term,
       kind: input.kind,
@@ -132,8 +134,9 @@ export async function markKnown(input: CardInput): Promise<void> {
     }),
     status: 'known',
     updatedAt: now,
-  })
-  notifyCards()
+  }
+  await db.cards.put(nextCard)
+  notifyCards({ type: 'upsert', card: nextCard })
 }
 
 /** 重新学：清空调度记录，立刻到期 */
@@ -141,13 +144,14 @@ export async function relearn(term: string): Promise<void> {
   const existing = await db.cards.get(term)
   if (!existing) return
   const now = Date.now()
-  await db.cards.put({ ...existing, ...fromFsrs(createEmptyCard(new Date(now))), status: 'learning', updatedAt: now })
-  notifyCards()
+  const nextCard: CardRecord = { ...existing, ...fromFsrs(createEmptyCard(new Date(now))), status: 'learning', updatedAt: now }
+  await db.cards.put(nextCard)
+  notifyCards({ type: 'upsert', card: nextCard })
 }
 
 export async function removeCard(term: string): Promise<void> {
   await db.cards.delete(term)
-  notifyCards()
+  notifyCards({ type: 'delete', term })
 }
 
 /** 评分并写复习日志；返回更新后的卡片 */
@@ -170,7 +174,7 @@ export async function rate(term: string, grade: Grade, now = new Date()): Promis
       scheduled_days: log.scheduled_days,
     })
   })
-  notifyCards()
+  notifyCards({ type: 'upsert', card: updated })
   return updated
 }
 

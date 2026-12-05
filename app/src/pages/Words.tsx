@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ChevronRightIcon, SearchIcon, XIcon } from 'lucide-react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { BookOpenIcon, ChevronRightIcon, HeadphonesIcon, Trash2Icon } from 'lucide-react'
 import { useCards } from '../hooks/useCards'
 import { useStudySummary } from '../hooks/useStudySummary'
 import { navigate } from '../hooks/useHashRoute'
@@ -7,11 +7,20 @@ import { formatInterval, isMastered } from '../lib/srs'
 import { loadWordbook } from '../lib/wordbook'
 import type { BookWord } from '../lib/wordbook'
 import type { CardRecord } from '../lib/db'
+import { deleteSentenceNote, useSentenceNotes } from '../lib/notes'
 import Segmented from '../components/Segmented'
+import IosSearchBar from '../components/ios/IosSearchBar'
+import { IosLargeHeader } from '../components/ios/IosWidgets'
 import { createWordBrowse } from '../lib/word-browse'
 
-type Segment = 'learning' | 'mastered' | 'lookup' | 'book'
-const SEGMENTS: [Segment, string][] = [['learning', '学习中'], ['mastered', '已掌握'], ['lookup', '词表外'], ['book', '六级词表']]
+type Segment = 'learning' | 'mastered' | 'notes' | 'lookup' | 'book'
+const SEGMENTS: [Segment, string][] = [
+  ['learning', '学习中'],
+  ['mastered', '已掌握'],
+  ['notes', '难句'],
+  ['lookup', '词表外'],
+  ['book', '词表'],
+]
 const PAGE = 60
 
 function dueLabel(card: CardRecord, now: number): string {
@@ -53,10 +62,15 @@ function Summary({ total }: { total: number }) {
 
 export default function Words({ query }: { query?: URLSearchParams }) {
   const { cards, ready } = useCards()
-  const [segment, setSegment] = useState<Segment>((query?.get('seg') as Segment) || 'learning')
+  const { notes, ready: notesReady } = useSentenceNotes()
+  const [segment, setSegment] = useState<Segment>(
+    SEGMENTS.some(([key]) => key === query?.get('seg')) ? (query?.get('seg') as Segment) : 'learning',
+  )
   const [book, setBook] = useState<BookWord[]>([])
   const [limit, setLimit] = useState(PAGE)
   const [keyword, setKeyword] = useState('')
+  const deferredKeyword = useDeferredValue(keyword)
+  const [expandedNoteId, setExpandedNoteId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -69,7 +83,10 @@ export default function Words({ query }: { query?: URLSearchParams }) {
   }, [])
 
   const now = Date.now()
+  const q = deferredKeyword.trim().toLowerCase()
+
   const rows = useMemo(() => {
+    if (segment === 'notes') return []
     let list: { term: string; meaning: string; card?: CardRecord }[]
     if (segment === 'book') {
       list = book.map(w => ({ term: w.word, meaning: w.zh, card: cards.get(w.word) }))
@@ -81,9 +98,19 @@ export default function Words({ query }: { query?: URLSearchParams }) {
       picked.sort((a, b) => (segment === 'learning' ? a.due - b.due : b.updatedAt - a.updatedAt))
       list = picked.map(c => ({ term: c.term, meaning: c.meaning, card: c }))
     }
-    const q = keyword.trim().toLowerCase()
     return q ? list.filter(r => r.term.toLowerCase().includes(q) || r.meaning.includes(q)) : list
-  }, [segment, book, cards, keyword])
+  }, [segment, book, cards, q])
+
+  const filteredNotes = useMemo(() => {
+    if (segment !== 'notes') return []
+    if (!q) return notes
+    return notes.filter(n =>
+      n.sentence.toLowerCase().includes(q)
+      || n.translation.toLowerCase().includes(q)
+      || n.sourceTitle.toLowerCase().includes(q)
+      || n.backbone.toLowerCase().includes(q)
+      || n.nuance.toLowerCase().includes(q))
+  }, [segment, notes, q])
 
   const openWord = (term: string) => {
     const label = SEGMENTS.find(([key]) => key === segment)![1]
@@ -93,27 +120,17 @@ export default function Words({ query }: { query?: URLSearchParams }) {
 
   return (
     <div className="page words-page tab-top">
+      <IosLargeHeader title="单词" />
+
       <Summary total={book.length} />
 
-      <label className="search-field">
-        <SearchIcon aria-hidden />
-        <input
-          type="search"
-          value={keyword}
-          onChange={e => { setKeyword(e.target.value); setLimit(PAGE) }}
-          placeholder="搜索单词或释义"
-          aria-label="搜索单词或释义"
-          enterKeyHint="search"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-        />
-        {keyword && (
-          <button type="button" className="search-clear" onClick={() => setKeyword('')} aria-label="清空">
-            <XIcon />
-          </button>
-        )}
-      </label>
+      <IosSearchBar
+        className="mt-3"
+        value={keyword}
+        onChange={v => { setKeyword(v); setLimit(PAGE) }}
+        placeholder={segment === 'notes' ? '搜索收藏的难句、译文或书名' : '搜索单词或释义'}
+        ariaLabel={segment === 'notes' ? '搜索难句笔记' : '搜索单词或释义'}
+      />
 
       <Segmented
         className="words-segments is-wide"
@@ -123,34 +140,122 @@ export default function Words({ query }: { query?: URLSearchParams }) {
         onChange={key => { setSegment(key); setLimit(PAGE) }}
       />
 
-      {error && <p className="page-status">{error}</p>}
-      {ready && rows.length === 0 && !error && (
-        <p className="page-status">
-          {keyword ? '没有匹配的单词'
-            : segment === 'lookup' ? '查词加入的词组、六级词表以外的词会出现在这里'
-              : segment === 'mastered' ? '复习间隔超过 21 天的词会出现在这里' : '这里还没有单词'}
-        </p>
-      )}
+      {error && segment !== 'notes' && <p className="page-status">{error}</p>}
 
-      <ul className="words-list" hidden={rows.length === 0}>
-        {rows.slice(0, limit).map(row => {
-          const state = row.card ? dueLabel(row.card, now) : '未学'
-          return (
-            <li key={row.term}>
-              <button onClick={() => openWord(row.term)} className="words-row" data-motion-source={`word:${row.term}`}>
-                <span className="words-term">{row.term}</span>
-                <span className="words-meaning">{row.meaning}</span>
-                <span className={`words-state ${state === '待复习' ? 'is-due' : ''}`}>{state}</span>
-                <ChevronRightIcon className="words-chevron" aria-hidden />
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-      {rows.length > limit && (
-        <button className="list-more" onClick={() => setLimit(n => n + PAGE)}>
-          再显示 {Math.min(PAGE, rows.length - limit)} 个（共 {rows.length}）
-        </button>
+      {segment === 'notes' ? (
+        notesReady && filteredNotes.length === 0 ? (
+          <p className="page-status">
+            {q ? '没有匹配的难句笔记' : '在英文书阅读器或播客字幕中点击句子旁的「析」，用 AI 拆解后即可收藏到这里'}
+          </p>
+        ) : (
+          <div className="notes-list">
+            {filteredNotes.map(note => {
+              const noteId = note.id ?? -1
+              const open = expandedNoteId === noteId
+              const hasBreakdown = Boolean(note.backbone || note.clauses.length || note.nuance || note.keyPhrases.length)
+              return (
+                <article key={note.id ?? `${note.sourceId}-${note.createdAt}`} className="note-card">
+                  <div className="note-card-head">
+                    <button
+                      type="button"
+                      className="note-card-source"
+                      onClick={() => navigate(note.sourceType === 'book'
+                        ? `/book/${encodeURIComponent(note.sourceId)}`
+                        : `/talk/${encodeURIComponent(note.sourceId)}`)}
+                    >
+                      {note.sourceType === 'book' ? <BookOpenIcon /> : <HeadphonesIcon />}
+                      <span>{note.sourceTitle}</span>
+                      {note.chapterIndex !== undefined && <small>· 第 {note.chapterIndex + 1} 章</small>}
+                    </button>
+                    {note.id !== undefined && (
+                      <button
+                        type="button"
+                        className="note-card-del"
+                        onClick={() => void deleteSentenceNote(note.id!)}
+                        aria-label="删除这条难句笔记"
+                      >
+                        <Trash2Icon />
+                      </button>
+                    )}
+                  </div>
+                  <p lang="en" className="note-card-en" onClick={() => setExpandedNoteId(open ? null : noteId)}>
+                    {note.sentence}
+                  </p>
+                  {note.translation && <p className="note-card-zh">{note.translation}</p>}
+                  {note.userNote && <p className="reader-note-self">我的批注：{note.userNote}</p>}
+                  {hasBreakdown && (
+                    <div className="note-card-detail">
+                      <button
+                        type="button"
+                        className="note-card-toggle"
+                        onClick={() => setExpandedNoteId(open ? null : noteId)}
+                      >
+                        {open ? '收起语法拆解' : '查看语法拆解与亮点表达'}
+                      </button>
+                      {open && (
+                        <div className="note-card-grammar">
+                          {note.backbone && <p>主干：{note.backbone}</p>}
+                          {note.clauses.length > 0 && (
+                            <ul className="note-card-phrases">
+                              {note.clauses.map((c, idx) => (
+                                <li key={`${c.part}-${idx}`}>
+                                  <strong>[{c.role}] {c.part}</strong>
+                                  <span>{c.explain}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {note.nuance && <p style={{ marginTop: 8 }}>{note.nuance}</p>}
+                          {note.keyPhrases.length > 0 && (
+                            <ul className="note-card-phrases">
+                              {note.keyPhrases.map(p => (
+                                <li key={p.phrase}>
+                                  <strong>{p.phrase}</strong>
+                                  <span>{p.meaning}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        )
+      ) : (
+        <>
+          {ready && rows.length === 0 && !error && (
+            <p className="page-status">
+              {keyword ? '没有匹配的单词'
+                : segment === 'lookup' ? '查词加入的词组、六级词表以外的词会出现在这里'
+                  : segment === 'mastered' ? '复习间隔超过 21 天的词会出现在这里' : '这里还没有单词'}
+            </p>
+          )}
+
+          <ul className="words-list" hidden={rows.length === 0}>
+            {rows.slice(0, limit).map(row => {
+              const state = row.card ? dueLabel(row.card, now) : '未学'
+              return (
+                <li key={row.term}>
+                  <button onClick={() => openWord(row.term)} className="words-row" data-motion-source={`word:${row.term}`}>
+                    <span className="words-term">{row.term}</span>
+                    <span className="words-meaning">{row.meaning}</span>
+                    <span className={`words-state ${state === '待复习' ? 'is-due' : ''}`}>{state}</span>
+                    <ChevronRightIcon className="words-chevron" aria-hidden />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          {rows.length > limit && (
+            <button className="list-more" onClick={() => setLimit(n => n + PAGE)}>
+              再显示 {Math.min(PAGE, rows.length - limit)} 个（共 {rows.length}）
+            </button>
+          )}
+        </>
       )}
     </div>
   )

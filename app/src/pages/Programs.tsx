@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
-import { CheckIcon, ChevronsUpDownIcon, SearchIcon, XIcon } from 'lucide-react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { CheckIcon, ChevronsUpDownIcon, HeadphonesIcon, PlusIcon, RadioIcon, Trash2Icon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
-import { useCatalog, usePlayer } from '../store/PlayerContext'
+import { useCatalog, usePlayer, usePlayerActions } from '../store/PlayerContext'
 import { useCards } from '../hooks/useCards'
 import TalkCard from '../components/TalkCard'
-import { isFinished, loadProgress } from '../lib/storage'
+import PodcastImportSheet from '../components/PodcastImportSheet'
+import IosSearchBar from '../components/ios/IosSearchBar'
+import { IosActivityRing, IosLargeHeader, IosWidgetCard, IosWidgetGrid } from '../components/ios/IosWidgets'
+import { isFinished, loadProgress, loadStats, streakDays } from '../lib/storage'
+import { deleteCustomEpisode } from '../lib/podcasts'
 import { loadEpisodeWords, loadWordbook } from '../lib/wordbook'
 import type { BookWord } from '../lib/wordbook'
-import { SERIES } from '../lib/types'
+import { SERIES, showName } from '../lib/types'
 import type { Series } from '../lib/types'
 
 type Channel = 'all' | Series
@@ -15,6 +19,7 @@ type Filter = 'all' | 'unlistened' | 'finished'
 const CHANNELS: [Channel, string][] = [['all', '全部'], ...SERIES.map(s => [s.key, s.tab] as [Channel, string])]
 const FILTERS: [Filter, string][] = [['all', '全部'], ['unlistened', '未听'], ['finished', '已听完']]
 const PAGE = 40
+const DAILY_GOAL_MINUTES = 15
 
 function syncUrl(channel: Channel, filter: Filter) {
   const params = new URLSearchParams()
@@ -30,16 +35,19 @@ const parseChannel = (value?: string | null): Channel =>
 const parseFilter = (value?: string | null): Filter =>
   FILTERS.some(([key]) => key === value) ? value as Filter : 'all'
 
-/** 节目（打开 App 的第一屏）：搜索 · 频道 · 收听状态菜单 · 单集列表，听完的沉到最后 */
+/** 节目（打开 App 的第一屏）：iOS 大标题 · iOS 搜索栏 · iOS Bento 小组件 · 频道 · 收听状态菜单 · 单集列表 */
 export default function Programs({ query }: { query?: URLSearchParams }) {
   const { manifest, manifestReady, manifestError, reloadManifest } = useCatalog()
   const player = usePlayer()
+  const { playTalk } = usePlayerActions()
   const { cards } = useCards()
   const [channel, setChannel] = useState<Channel>(parseChannel(query?.get('tab')))
   const [filter, setFilter] = useState<Filter>(parseFilter(query?.get('filter')))
   const [keyword, setKeyword] = useState('')
+  const deferredKeyword = useDeferredValue(keyword)
   const [limit, setLimit] = useState(PAGE)
   const [vocab, setVocab] = useState<{ words: BookWord[]; episodes: Record<string, number[]> } | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
 
   useEffect(() => {
     const t = query?.get('tab')
@@ -68,15 +76,29 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
   }, [vocab, cards])
 
   const progress = loadProgress()
-  const q = keyword.trim().toLowerCase()
-  const list = manifest
-    .filter(m => channel === 'all' || m.category === channel)
-    .filter(m => filter === 'all'
-      || (filter === 'finished' ? isFinished(progress[m.slug]) : !progress[m.slug]))
-    .filter(m => !q || m.title.toLowerCase().includes(q))
-    // 听完的沉到最后，打开就是还没听的；两段里各自按日期从新到旧
-    .sort((a, b) => Number(isFinished(progress[a.slug])) - Number(isFinished(progress[b.slug]))
-      || b.date.localeCompare(a.date))
+  const stats = loadStats()
+  const listenedMin = Math.round(stats.seconds / 60)
+  const streak = streakDays()
+  const ringProgress = Math.min(1, listenedMin / DAILY_GOAL_MINUTES)
+  const importedCount = useMemo(() => manifest.filter(m => m.isCustom).length, [manifest])
+  const resumeItem = useMemo(() => {
+    const inProgress = manifest
+      .filter(m => progress[m.slug] && !isFinished(progress[m.slug]) && progress[m.slug].pos > 0)
+      .sort((a, b) => (progress[b.slug]?.updatedAt ?? 0) - (progress[a.slug]?.updatedAt ?? 0))
+    return inProgress[0] ?? manifest.find(m => m.isCustom) ?? null
+  }, [manifest, progress])
+
+  const q = deferredKeyword.trim().toLowerCase()
+  const list = useMemo(() => {
+    return manifest
+      .filter(m => channel === 'all' || m.category === channel)
+      .filter(m => filter === 'all'
+        || (filter === 'finished' ? isFinished(progress[m.slug]) : !progress[m.slug]))
+      .filter(m => !q || m.title.toLowerCase().includes(q) || (m.show ?? '').toLowerCase().includes(q))
+      // 听完的沉到最后，打开就是还没听的；两段里各自按日期从新到旧
+      .sort((a, b) => Number(isFinished(progress[a.slug])) - Number(isFinished(progress[b.slug]))
+        || b.date.localeCompare(a.date))
+  }, [manifest, channel, filter, q, progress])
 
   const choose = (next: Channel, nextFilter: Filter) => {
     setChannel(next)
@@ -87,27 +109,75 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
 
   return (
     <div className="page programs-page tab-top">
-      <label className="search-field">
-        <SearchIcon aria-hidden />
-        <input
-          type="search"
-          value={keyword}
-          onChange={e => { setKeyword(e.target.value); setLimit(PAGE) }}
-          placeholder="搜索节目标题"
-          aria-label="搜索节目标题"
-          enterKeyHint="search"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-        />
-        {keyword && (
-          <button type="button" className="search-clear" onClick={() => setKeyword('')} aria-label="清空">
-            <XIcon />
+      <IosLargeHeader
+        title="节目"
+        action={
+          <button
+            type="button"
+            className="ios-tint-btn"
+            onClick={() => setImportOpen(true)}
+            aria-label="搜索或导入播客"
+          >
+            <PlusIcon />
+            <span>导入播客</span>
           </button>
-        )}
-      </label>
+        }
+      />
 
-      <div className="chips" role="group" aria-label="频道">
+      <IosSearchBar
+        value={keyword}
+        onChange={v => { setKeyword(v); setLimit(PAGE) }}
+        placeholder="搜索节目标题"
+        ariaLabel="搜索节目标题"
+      />
+
+      {!q && (
+        <IosWidgetGrid className="mt-3">
+          <IosWidgetCard>
+            <div className="ios-widget-ring-row">
+              <IosActivityRing
+                progress={ringProgress}
+                size={48}
+                strokeWidth={5}
+                centerText={`${Math.round(ringProgress * 100)}%`}
+              />
+              <div className="min-w-0 flex-1">
+                <span className="ios-widget-kicker">精听打卡</span>
+                <strong className="ios-widget-val tabular-nums">{listenedMin} <small>分钟</small></strong>
+                <span className="ios-widget-sub tabular-nums">连续 {streak} 天</span>
+              </div>
+            </div>
+          </IosWidgetCard>
+
+          {resumeItem ? (
+            <IosWidgetCard
+              onClick={() => playTalk(resumeItem.slug)}
+              ariaLabel={`继续收听 ${resumeItem.title}`}
+            >
+              <div className="ios-widget-head">
+                <span className="ios-widget-icon is-rose"><HeadphonesIcon /></span>
+                <span className="ios-widget-kicker">{resumeItem.isCustom ? '导入播客' : '继续收听'}</span>
+              </div>
+              <p className="ios-widget-title-2">{resumeItem.title}</p>
+              <span className="ios-widget-sub">{showName(resumeItem)}</span>
+            </IosWidgetCard>
+          ) : (
+            <IosWidgetCard
+              onClick={() => setImportOpen(true)}
+              ariaLabel="站内搜索并导入外部播客"
+            >
+              <div className="ios-widget-head">
+                <span className="ios-widget-icon is-indigo"><RadioIcon /></span>
+                <span className="ios-widget-kicker">播客直搜</span>
+              </div>
+              <strong className="ios-widget-val tabular-nums">{importedCount} <small>期已导入</small></strong>
+              <span className="ios-widget-sub">直搜全球播客或贴链接</span>
+            </IosWidgetCard>
+          )}
+        </IosWidgetGrid>
+      )}
+
+      <div className="chips no-scrollbar horizontal-scroll" role="group" aria-label="频道">
         {CHANNELS.map(([key, label]) => (
           <button key={key} className="chip" aria-pressed={channel === key} onClick={() => choose(key, filter)}>
             {label}
@@ -147,18 +217,37 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
           {[0, 1, 2, 3, 4, 5].map(i => <div key={i} className="episode-row-skeleton"><i className="skeleton" /><i className="skeleton" /></div>)}
         </div>
       ) : list.length === 0 ? (
-        <p className="page-status">{q ? '没有匹配的节目' : '没有符合条件的节目'}</p>
+        <div className="page-status">
+          <p>{q ? '没有匹配的节目' : channel === 'imported' ? '还没有导入的外部播客' : '没有符合条件的节目'}</p>
+          {channel === 'imported' && (
+            <button className="pill-button is-small" onClick={() => setImportOpen(true)}>
+              站内搜索并导入播客
+            </button>
+          )}
+        </div>
       ) : (
         <>
           <div className="episode-list">
             {list.slice(0, limit).map(item => (
-              <TalkCard
-                key={item.slug}
-                item={item}
-                learningHits={hits[item.slug]}
-                showSeries={channel === 'all' || channel === 'featured'}
-                nowPlaying={player.slug === item.slug ? (player.playing ? 'playing' : 'paused') : undefined}
-              />
+              <div key={item.slug} className={item.isCustom ? 'episode-row-wrap' : undefined}>
+                <TalkCard
+                  item={item}
+                  learningHits={hits[item.slug]}
+                  showSeries={channel === 'all' || channel === 'featured' || channel === 'imported'}
+                  nowPlaying={player.slug === item.slug ? (player.playing ? 'playing' : 'paused') : undefined}
+                />
+                {item.isCustom && (
+                  <button
+                    type="button"
+                    className="episode-row-delete"
+                    onClick={() => void deleteCustomEpisode(item.slug)}
+                    aria-label={`删除导入的节目 ${item.title}`}
+                    title="移除导入节目"
+                  >
+                    <Trash2Icon />
+                  </button>
+                )}
+              </div>
             ))}
           </div>
           {list.length > limit && (
@@ -168,6 +257,11 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
           )}
         </>
       )}
+
+      <PodcastImportSheet
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+      />
     </div>
   )
 }

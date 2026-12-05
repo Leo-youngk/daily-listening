@@ -8,6 +8,10 @@ export function fmtTime(sec: number): string {
   return (h > 0 ? h + ':' : '') + String(m).padStart(2, '0') + ':' + String(ss).padStart(2, '0')
 }
 
+export function fmtDuration(sec: number): string {
+  return fmtTime(sec)
+}
+
 /** 发布日期：今年的只写月日 */
 export function fmtDay(date: string): string {
   const [y, m, d] = date.split('-').map(Number)

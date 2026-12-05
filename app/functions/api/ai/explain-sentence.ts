@@ -1,0 +1,166 @@
+/**
+ * Cloudflare Pages Function: POST /api/ai/explain-sentence
+ * 长难句语法拆解与中文意译（支持 SSE 流式输出 + JSON 输出；Gemini REST / Workers AI 自动双引擎）
+ */
+import type { CfPagesContext } from '../../_lib/cf-ai'
+import {
+  DEFAULT_GEMINI_MODEL,
+  generateAiText,
+  getEdgeCache,
+  jsonResp,
+  overEdgeRateLimit,
+  parseDelimitedExplanation,
+} from '../../_lib/cf-ai'
+
+const SYSTEM_PROMPT = [
+  '你是顶级英文原版书与播客精读教练。请精准拆解用户给出的英文长难句，输出清晰、地道、简洁的中文讲解。',
+  '必须严格按以下 5 个标签分段输出（不要输出 Markdown 代码块，不要输出额外寒暄）：',
+  '[TRANSLATION]',
+  '地道流畅的中文意译（1~2句）',
+  '[BACKBONE]',
+  '用一句极简的话标出句子主干（主语 + 核心谓语 + 宾语/表语）',
+  '[CLAUSES]',
+  '- 英文成分或从句原文 | 语法角色（如定语从句/状语/插入语/非谓语） | 一句大白话作用说明',
+  '[PHRASES]',
+  '- 高价值短语或搭配 | 本句地道含义',
+  '[NUANCE]',
+  '一句点破作者语气、修辞隐喻或母语者使用习惯（没有特殊语气则简述逻辑转折）',
+].join('\n')
+
+export const onRequestPost = async (context: CfPagesContext): Promise<Response> => {
+  const { request, env } = context
+  let body: { sentence?: unknown; surroundingContext?: unknown; bookTitle?: unknown; stream?: unknown }
+  try {
+    body = await request.json()
+  } catch {
+    return jsonResp({ error: '请求体不是合法 JSON' }, 400)
+  }
+
+  const sentence = typeof body.sentence === 'string' ? body.sentence.trim().slice(0, 1200) : ''
+  const surroundingContext = typeof body.surroundingContext === 'string' ? body.surroundingContext.trim().slice(0, 1800) : ''
+  const bookTitle = typeof body.bookTitle === 'string' ? body.bookTitle.trim().slice(0, 140) : ''
+  const wantStream = body.stream !== false
+
+  if (!sentence || sentence.length < 4) {
+    return jsonResp({ error: '请提供有效的英文句子' }, 400)
+  }
+
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown'
+  if (await overEdgeRateLimit(ip, 'explain', 40, 60)) {
+    return jsonResp({ error: '请求过于频繁，请稍后再试' }, 429)
+  }
+
+  const origin = new URL(request.url).origin
+  const cacheKey = new Request(`${origin}/__cf_explain/v1/${encodeURIComponent(sentence)}`)
+  const cache = getEdgeCache()
+  if (cache) {
+    const hit = await cache.match(cacheKey)
+    if (hit) {
+      const cached = await hit.json() as { raw: string; parsed: ReturnType<typeof parseDelimitedExplanation> }
+      if (wantStream) {
+        const payload = `data: ${JSON.stringify({ type: 'delta', text: cached.raw })}\n\ndata: ${JSON.stringify({ type: 'done', parsed: cached.parsed })}\n\n`
+        return new Response(payload, {
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' },
+        })
+      }
+      return jsonResp({ parsed: cached.parsed })
+    }
+  }
+
+  const userPrompt = [
+    bookTitle ? `来源作品：${bookTitle}` : '',
+    surroundingContext && surroundingContext !== sentence ? `上下文段落：${surroundingContext}` : '',
+    `目标英文句子：${sentence}`,
+  ].filter(Boolean).join('\n\n')
+
+  if (wantStream && env.GEMINI_API_KEY) {
+    const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
+    const upstream = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: { maxOutputTokens: 1200, temperature: 0.2 },
+        }),
+      },
+    )
+
+    if (upstream.ok && upstream.body) {
+      const encoder = new TextEncoder()
+      const decoder = new TextDecoder()
+      let fullText = ''
+      let buffer = ''
+
+      const stream = new ReadableStream({
+        async start(controller) {
+          const reader = upstream.body!.getReader()
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              buffer += decoder.decode(value, { stream: true })
+              const lines = buffer.split('\n')
+              buffer = lines.pop() ?? ''
+              for (const line of lines) {
+                if (!line.startsWith('data:')) continue
+                const rawJson = line.slice(5).trim()
+                if (!rawJson) continue
+                try {
+                  const chunk = JSON.parse(rawJson) as {
+                    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+                  }
+                  const delta = chunk.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? ''
+                  if (delta) {
+                    fullText += delta
+                    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`))
+                  }
+                } catch {
+                  // ignore partial chunk
+                }
+              }
+            }
+            const parsed = parseDelimitedExplanation(fullText)
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', parsed })}\n\n`))
+            if (cache && fullText.trim()) {
+              context.waitUntil(cache.put(cacheKey, jsonResp({ raw: fullText, parsed }, 200, 86400)))
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'AI 流式解析失败'
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`))
+          } finally {
+            controller.close()
+          }
+        },
+      })
+
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        },
+      })
+    }
+  }
+
+  try {
+    const fullText = await generateAiText(env, SYSTEM_PROMPT, userPrompt, { maxTokens: 1200 })
+    const parsed = parseDelimitedExplanation(fullText)
+    if (cache && fullText.trim()) {
+      context.waitUntil(cache.put(cacheKey, jsonResp({ raw: fullText, parsed }, 200, 86400)))
+    }
+    if (wantStream) {
+      const payload = `data: ${JSON.stringify({ type: 'delta', text: fullText })}\n\ndata: ${JSON.stringify({ type: 'done', parsed })}\n\n`
+      return new Response(payload, {
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' },
+      })
+    }
+    return jsonResp({ parsed })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'AI 解析失败，请重试'
+    return jsonResp({ error: message }, 502)
+  }
+}

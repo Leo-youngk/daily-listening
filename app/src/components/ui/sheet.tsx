@@ -67,6 +67,7 @@ function SheetContent({
         )}
         {...props}
       >
+        {side === "bottom" && <span className="ios-sheet-grabber" aria-hidden />}
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close data-slot="sheet-close" asChild>

@@ -66,9 +66,94 @@ export interface ReviewRecord {
   scheduled_days: number
 }
 
+export interface BookRecord {
+  id: string
+  title: string
+  author: string
+  format: 'epub' | 'txt' | 'md' | 'sample'
+  cover?: string
+  coverAccent: string
+  chapterCount: number
+  wordCount: number
+  currentChapter: number
+  /** 当前章阅读滚动比例 0..1 */
+  chapterProgress: number
+  /** 整书综合阅读进度 0..100 */
+  progressPct: number
+  addedAt: number
+  updatedAt: number
+}
+
+export interface BookChapterRecord {
+  bookId: string
+  index: number
+  title: string
+  /** 已切分好的自然段，按需渲染与分句 */
+  paragraphs: string[]
+  wordCount: number
+}
+
+export interface SentenceClauseNote {
+  part: string
+  role: string
+  explain: string
+}
+
+export interface SentenceNoteRecord {
+  id?: number
+  sourceType: 'book' | 'podcast'
+  sourceId: string
+  sourceTitle: string
+  chapterIndex?: number
+  paragraphIndex?: number
+  sentence: string
+  translation: string
+  backbone: string
+  clauses: SentenceClauseNote[]
+  keyPhrases: { phrase: string; meaning: string }[]
+  nuance: string
+  userNote?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CustomEpisodeRecord {
+  slug: string
+  title: string
+  show: string
+  speaker: string
+  date: string
+  duration: number
+  cover: string
+  /** 远程音频直链（播放时走同源 /api/podcasts/audio-proxy 防 CORS） */
+  audioUrl: string
+  /** 若为导入的 YouTube 视频，保存 11 位视频 ID，支持内嵌视频同步播放与原生字幕精听 */
+  youtubeId?: string
+  /** 若为本地上传的音频文件，直接持久化 Blob */
+  localAudioBlob?: Blob
+  localAudioMime?: string
+  feedUrl?: string
+  description?: string
+  sentences: { i: number; start: number; end: number; en: string; zh: string }[]
+  keywords: { term: string; def: string }[]
+  addedAt: number
+  updatedAt: number
+}
+
+export interface AiCacheRecord {
+  key: string
+  value: unknown
+  expiresAt: number
+}
+
 class AppDB extends Dexie {
   cards!: EntityTable<CardRecord, 'term'>
   reviews!: EntityTable<ReviewRecord, 'id'>
+  books!: EntityTable<BookRecord, 'id'>
+  bookChapters!: Dexie.Table<BookChapterRecord, [string, number]>
+  notes!: EntityTable<SentenceNoteRecord, 'id'>
+  customEpisodes!: EntityTable<CustomEpisodeRecord, 'slug'>
+  aiCache!: EntityTable<AiCacheRecord, 'key'>
 
   constructor() {
     super('daily-listening')
@@ -76,14 +161,43 @@ class AppDB extends Dexie {
       cards: 'term, status, due, addedAt',
       reviews: '++id, term, at',
     })
+    this.version(2).stores({
+      cards: 'term, status, due, addedAt',
+      reviews: '++id, term, at',
+      books: 'id, updatedAt, addedAt',
+      bookChapters: '[bookId+index], bookId',
+      notes: '++id, sourceType, sourceId, createdAt',
+      customEpisodes: 'slug, addedAt, date',
+      aiCache: 'key, expiresAt',
+    })
   }
 }
 
 export const db = new AppDB()
 
 export const CARDS_EVENT = 'dtl-cards'
+export const BOOKS_EVENT = 'dtl-books'
+export const NOTES_EVENT = 'dtl-notes'
+export const EPISODES_EVENT = 'dtl-custom-episodes'
 
-/** 卡片变更广播：词表页、字幕上色、首页计数都靠它刷新 */
-export function notifyCards() {
-  window.dispatchEvent(new CustomEvent(CARDS_EVENT))
+export type CardChangeDelta =
+  | { type: 'upsert'; card: CardRecord }
+  | { type: 'delete'; term: string }
+  | { type: 'reload' }
+
+/** 卡片变更广播：支持 O(1) 增量补丁，避免每次标熟/加词全表扫 IndexedDB */
+export function notifyCards(delta?: CardChangeDelta) {
+  window.dispatchEvent(new CustomEvent<CardChangeDelta>(CARDS_EVENT, { detail: delta ?? { type: 'reload' } }))
+}
+
+export function notifyBooks() {
+  window.dispatchEvent(new CustomEvent(BOOKS_EVENT))
+}
+
+export function notifyNotes() {
+  window.dispatchEvent(new CustomEvent(NOTES_EVENT))
+}
+
+export function notifyCustomEpisodes() {
+  window.dispatchEvent(new CustomEvent(EPISODES_EVENT))
 }

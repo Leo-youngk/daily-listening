@@ -1,0 +1,8 @@
+{
+  "name": "每日听力",
+  "description": "英语学习播客精听 + 原版英文书阅读 + 六级 FSRS 背词与 AI 伴学",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

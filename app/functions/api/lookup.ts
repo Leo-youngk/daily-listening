@@ -16,9 +16,12 @@ import {
 
 interface Env {
   /** wrangler.jsonc 的 ai.binding；类型来自 @cloudflare/workers-types */
-  AI: Ai
+  AI?: Ai
   /** Pages Functions 读取同源静态资源（词典分片）的内置绑定 */
   ASSETS: Fetcher
+  /** 可选：在 Cloudflare Pages Secrets 中配置后优先使用 Gemini，不配则自动走 Workers AI */
+  GEMINI_API_KEY?: string
+  GEMINI_MODEL?: string
 }
 
 const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
@@ -208,19 +211,47 @@ export const onRequestPost: (context: {
   ].filter(Boolean).join('\n')
 
   let parsed: Record<string, string> | null = null
-  try {
-    const raw = await env.AI.run(MODEL, {
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: userPrompt },
-      ],
-      max_tokens: 400,
-      temperature: 0.1,
-      response_format: { type: 'json_schema', json_schema: RESPONSE_SCHEMA },
-    })
-    parsed = parseModelOutput(raw)
-  } catch (error) {
-    console.error('workers-ai lookup failed', { word, message: String(error) })
+  if (env.GEMINI_API_KEY) {
+    try {
+      const model = env.GEMINI_MODEL || 'gemini-2.5-flash'
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+            generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 400, temperature: 0.1 },
+          }),
+        },
+      )
+      if (res.ok) {
+        const data = await res.json() as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+        }
+        const text = data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? ''
+        parsed = parseModelOutput({ response: text })
+      }
+    } catch (error) {
+      console.error('gemini lookup failed, falling back to workers-ai', { word, message: String(error) })
+    }
+  }
+  if (!parsed && env.AI) {
+    try {
+      const raw = await env.AI.run(MODEL, {
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: 400,
+        temperature: 0.1,
+        response_format: { type: 'json_schema', json_schema: RESPONSE_SCHEMA },
+      })
+      parsed = parseModelOutput(raw)
+    } catch (error) {
+      console.error('workers-ai lookup failed', { word, message: String(error) })
+    }
   }
 
   const allowed = new Set((known.length ? known : [word]).map(normalizeTerm))

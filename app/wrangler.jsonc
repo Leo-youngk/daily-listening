@@ -2,12 +2,14 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "daily-listening",
   "compatibility_date": "2026-08-31",
+  "compatibility_flags": ["nodejs_compat"],
   "pages_build_output_dir": "./dist",
-  // functions/api/lookup.ts 用原生绑定调 Workers AI，浏览器和源码里都不出现 API Token
+  // Cloudflare Workers AI 原生绑定：免外部 Key 即可驱动点词判义、难句拆解、章节提词与播客转写
+  // （如果在 Cloudflare Pages Secrets 中额外配置了 GEMINI_API_KEY，会自动优先使用 Gemini）
   "ai": {
     "binding": "AI"
   },
-  // functions/audio 同源读整集音频与切句原声（scripts/deploy_audio_r2.py、cut_clips.py 上传到这个桶）
+  // 同源 R2 存储桶：存放内置节目音频与切句原声（scripts/deploy_audio_r2.py 上传至此）
   "r2_buckets": [
     { "binding": "AUDIO", "bucket_name": "daily-listening-audio" }
   ]

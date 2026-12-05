@@ -1,0 +1,241 @@
+/**
+ * AI 客户端层：L1 内存 LRU + L2 IndexedDB（aiCache）双层持久化缓存 + SSE 低延迟流式解析。
+ * 所有 Gemini API 请求均经由同源 Express 服务端转发。
+ */
+import { db } from './db'
+import type { SentenceClauseNote } from './db'
+import type { Keyword, Sentence } from './types'
+
+export interface SentenceExplanation {
+  translation: string
+  backbone: string
+  clauses: SentenceClauseNote[]
+  keyPhrases: { phrase: string; meaning: string }[]
+  nuance: string
+}
+
+export interface ExtractedVocabItem {
+  term: string
+  lemma: string
+  kind: 'word' | 'phrase'
+  phonetic: string
+  partOfSpeech: string
+  meaning: string
+  sentence: string
+  reason: string
+}
+
+const L1_LIMIT = 200
+const L2_TTL_MS = 1000 * 60 * 60 * 24 * 30
+const l1Cache = new Map<string, unknown>()
+
+function setL1(key: string, value: unknown) {
+  if (l1Cache.has(key)) l1Cache.delete(key)
+  l1Cache.set(key, value)
+  if (l1Cache.size > L1_LIMIT) {
+    const oldest = l1Cache.keys().next().value
+    if (oldest !== undefined) l1Cache.delete(oldest)
+  }
+}
+
+async function getCached<T>(key: string): Promise<T | null> {
+  if (l1Cache.has(key)) return l1Cache.get(key) as T
+  try {
+    const hit = await db.aiCache.get(key)
+    if (hit && hit.expiresAt > Date.now()) {
+      setL1(key, hit.value)
+      return hit.value as T
+    }
+  } catch {
+    // IndexedDB unavailable in restricted mode
+  }
+  return null
+}
+
+async function putCached(key: string, value: unknown) {
+  setL1(key, value)
+  try {
+    await db.aiCache.put({ key, value, expiresAt: Date.now() + L2_TTL_MS })
+  } catch {
+    // Cache failure never blocks UX
+  }
+}
+
+export function parseStreamedExplanation(raw: string): SentenceExplanation {
+  const section = (tag: string) => {
+    const m = raw.match(new RegExp(`\\[${tag}\\]([\\s\\S]*?)(?=\\[[A-Z_]+\\]|$)`))
+    return m ? m[1].trim() : ''
+  }
+  const translation = section('TRANSLATION')
+  const backbone = section('BACKBONE')
+  const clauses = section('CLAUSES')
+    .split('\n')
+    .map(l => l.replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter(Boolean)
+    .map(line => {
+      const parts = line.split('|').map(s => s.trim())
+      return { part: parts[0] ?? line, role: parts[1] ?? '成分解析', explain: parts[2] ?? '' }
+    })
+  const keyPhrases = section('PHRASES')
+    .split('\n')
+    .map(l => l.replace(/^[-*•\d.)\s]+/, '').trim())
+    .filter(Boolean)
+    .map(line => {
+      const [phrase, ...rest] = line.split(/[:：|]/)
+      return { phrase: (phrase ?? '').trim(), meaning: rest.join('：').trim() }
+    })
+    .filter(item => item.phrase)
+  const nuance = section('NUANCE')
+  return { translation, backbone, clauses, keyPhrases, nuance }
+}
+
+/**
+ * 长难句流式语法拆解：
+ * 1) L1/L2 命中时 <2ms 瞬间返回；
+ * 2) 未命中时通过 SSE 逐字流式渲染，首字约 250ms 呈现。
+ */
+export async function explainSentenceStream(
+  req: { sentence: string; surroundingContext?: string; bookTitle?: string },
+  onUpdate: (partial: SentenceExplanation, rawText: string) => void,
+  signal?: AbortSignal,
+): Promise<SentenceExplanation> {
+  const cleanSentence = req.sentence.trim()
+  const cacheKey = `explain:${cleanSentence}`
+  const cached = await getCached<SentenceExplanation>(cacheKey)
+  if (cached) {
+    onUpdate(cached, '')
+    return cached
+  }
+
+  const res = await fetch('/api/ai/explain-sentence', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...req, sentence: cleanSentence, stream: true }),
+    signal,
+  })
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string }
+    throw new Error(err.error || `AI 解析失败 (${res.status})`)
+  }
+
+  const reader = res.body?.getReader()
+  if (!reader) {
+    const data = await res.json() as { parsed: SentenceExplanation }
+    await putCached(cacheKey, data.parsed)
+    onUpdate(data.parsed, '')
+    return data.parsed
+  }
+
+  const decoder = new TextDecoder()
+  let sseBuffer = ''
+  let rawAccum = ''
+  let finalParsed: SentenceExplanation | null = null
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    sseBuffer += decoder.decode(value, { stream: true })
+    const events = sseBuffer.split('\n\n')
+    sseBuffer = events.pop() ?? ''
+
+    for (const chunk of events) {
+      const line = chunk.trim()
+      if (!line.startsWith('data:')) continue
+      const payloadStr = line.slice(5).trim()
+      if (!payloadStr) continue
+      let payload: { type?: string; text?: string; parsed?: SentenceExplanation; error?: string }
+      try {
+        payload = JSON.parse(payloadStr) as typeof payload
+      } catch {
+        continue
+      }
+      if (payload.type === 'error') {
+        throw new Error(payload.error || 'AI 解析中断')
+      }
+      if (payload.type === 'delta' && payload.text) {
+        rawAccum += payload.text
+        onUpdate(parseStreamedExplanation(rawAccum), rawAccum)
+      }
+      if (payload.type === 'done' && payload.parsed) {
+        finalParsed = payload.parsed
+      }
+    }
+  }
+
+  const result = finalParsed ?? parseStreamedExplanation(rawAccum)
+  if (result.translation || result.backbone) {
+    await putCached(cacheKey, result)
+  }
+  onUpdate(result, rawAccum)
+  return result
+}
+
+/** 章节高价值词汇提取（带 L1/L2 缓存） */
+export async function extractChapterVocab(
+  req: { text: string; chapterTitle?: string; knownWords: string[]; limit?: number },
+  signal?: AbortSignal,
+): Promise<ExtractedVocabItem[]> {
+  const cacheKey = `vocab:${req.chapterTitle ?? ''}:${req.text.slice(0, 120)}:${req.text.length}`
+  const knownSet = new Set(req.knownWords.map(w => w.toLowerCase()))
+  const cached = await getCached<ExtractedVocabItem[]>(cacheKey)
+  if (cached) {
+    return cached.filter(item => !knownSet.has(item.lemma) && !knownSet.has(item.term))
+  }
+
+  const res = await fetch('/api/ai/extract-vocab', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+    signal,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string }
+    throw new Error(err.error || '章节提词失败，请重试')
+  }
+  const data = await res.json() as { items?: ExtractedVocabItem[] }
+  const items = data.items ?? []
+  if (items.length) await putCached(cacheKey, items)
+  return items
+}
+
+/** 外部播客音频 AI 自动转写与双语对齐 */
+export async function transcribePodcastEpisode(
+  req: { audioUrl?: string; audioBlob?: Blob; mimeType?: string; title: string; duration?: number },
+  signal?: AbortSignal,
+): Promise<{ sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }> {
+  let audioBase64: string | undefined
+  let mimeType = req.mimeType
+  if (req.audioBlob) {
+    // Limit local upload to 10MB for fast transcription
+    const sliced = req.audioBlob.size > 10 * 1024 * 1024
+      ? req.audioBlob.slice(0, 10 * 1024 * 1024)
+      : req.audioBlob
+    mimeType = mimeType || req.audioBlob.type || 'audio/mpeg'
+    audioBase64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result ?? ''))
+      reader.onerror = () => reject(new Error('本地音频读取失败'))
+      reader.readAsDataURL(sliced)
+    })
+  }
+
+  const res = await fetch('/api/ai/transcribe-podcast', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      audioUrl: req.audioUrl,
+      audioBase64,
+      mimeType,
+      title: req.title,
+      duration: req.duration,
+    }),
+    signal,
+  })
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string }
+    throw new Error(err.error || 'AI 字幕生成失败，请稍后重试')
+  }
+  return res.json() as Promise<{ sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }>
+}

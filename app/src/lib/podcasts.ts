@@ -1,0 +1,269 @@
+/**
+ * 外部播客站内搜索、RSS/链接解析、本地音频导入与 IndexedDB 持久化。
+ * 所有外部音频均通过同源 /api/podcasts/audio-proxy 流式转发，彻底规避浏览器 CORS 限制并支持 Range 拖动。
+ */
+import { db, notifyCustomEpisodes } from './db'
+import type { CustomEpisodeRecord } from './db'
+import type { Keyword, ManifestItem, Sentence, TalkData } from './types'
+
+export interface PodcastSearchResult {
+  id: string
+  title: string
+  author: string
+  artwork: string
+  feedUrl: string
+  genre: string
+  episodeCount: number
+  sourceUrl: string
+}
+
+export interface PodcastFeedEpisode {
+  id: string
+  title: string
+  date: string
+  duration: number
+  audioUrl: string
+  cover: string
+  description: string
+}
+
+export interface PodcastFeedResult {
+  show: {
+    title: string
+    author: string
+    artwork: string
+    description: string
+    feedUrl: string
+  }
+  episodes: PodcastFeedEpisode[]
+}
+
+export interface YoutubeImportResult {
+  videoId: string
+  title: string
+  author: string
+  duration: number
+  cover: string
+  sourceUrl: string
+  audioUrl: string
+  sentences: Sentence[]
+  hasCaptions: boolean
+}
+
+const blobUrlCache = new Map<string, string>()
+
+export function isYoutubeUrl(raw: string): boolean {
+  const s = raw.trim()
+  return /(?:youtube\.com\/(?:watch|shorts|embed|live)|youtu\.be\/)/i.test(s)
+}
+
+export function proxyAudioUrl(rawUrl: string): string {
+  return `/api/podcasts/audio-proxy?url=${encodeURIComponent(rawUrl)}`
+}
+
+export async function searchPodcasts(query: string, signal?: AbortSignal): Promise<PodcastSearchResult[]> {
+  const res = await fetch(`/api/podcasts/search?q=${encodeURIComponent(query)}`, { signal })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: '搜索失败' })) as { error?: string }
+    throw new Error(err.error || '搜索播客失败')
+  }
+  const data = await res.json() as { results?: PodcastSearchResult[] }
+  return data.results ?? []
+}
+
+export async function fetchPodcastFeed(url: string, signal?: AbortSignal): Promise<PodcastFeedResult> {
+  const res = await fetch(`/api/podcasts/feed?url=${encodeURIComponent(url)}`, { signal })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: '解析播客链接失败' })) as { error?: string }
+    throw new Error(err.error || '解析播客链接失败')
+  }
+  return res.json() as Promise<PodcastFeedResult>
+}
+
+export async function fetchYoutubeVideo(url: string, signal?: AbortSignal): Promise<YoutubeImportResult> {
+  const res = await fetch(`/api/youtube/import?url=${encodeURIComponent(url.trim())}`, { signal })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: '解析 YouTube 链接失败' })) as { error?: string }
+    throw new Error(err.error || '解析 YouTube 链接失败')
+  }
+  return res.json() as Promise<YoutubeImportResult>
+}
+
+function resolvePlayableUrl(ep: CustomEpisodeRecord): string {
+  if (ep.localAudioBlob) {
+    let url = blobUrlCache.get(ep.slug)
+    if (!url) {
+      url = URL.createObjectURL(ep.localAudioBlob)
+      blobUrlCache.set(ep.slug, url)
+    }
+    return url
+  }
+  if (ep.youtubeId) {
+    return `youtube://${ep.youtubeId}`
+  }
+  return proxyAudioUrl(ep.audioUrl)
+}
+
+export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestItem {
+  const playable = resolvePlayableUrl(ep)
+  return {
+    slug: ep.slug,
+    title: ep.title,
+    speaker: ep.speaker || ep.show || 'Imported Podcast',
+    show: ep.show || '我的导入',
+    category: 'imported',
+    date: ep.date || new Date(ep.addedAt).toISOString().slice(0, 10),
+    duration: ep.duration || 0,
+    cover: ep.cover || '',
+    audioUrls: {
+      standard: playable,
+      high: playable,
+    },
+    zhSource: 'mt',
+    cet6: ep.keywords.length,
+    hard: 0,
+    isCustom: true,
+    originalAudioUrl: ep.audioUrl || undefined,
+    hasTranscript: ep.sentences.length > 0,
+    youtubeId: ep.youtubeId,
+  }
+}
+
+export async function listCustomEpisodes(): Promise<CustomEpisodeRecord[]> {
+  if (typeof indexedDB === 'undefined') return []
+  return db.customEpisodes.orderBy('addedAt').reverse().toArray()
+}
+
+export async function getCustomEpisode(slug: string): Promise<CustomEpisodeRecord | undefined> {
+  return db.customEpisodes.get(slug)
+}
+
+export async function loadCustomEpisodeTalk(slug: string): Promise<TalkData | null> {
+  const ep = await db.customEpisodes.get(slug)
+  if (!ep) return null
+  const manifestItem = customEpisodeToManifestItem(ep)
+  return {
+    ...manifestItem,
+    sentences: ep.sentences,
+    keywords: ep.keywords,
+    lemmas: {},
+    sourceUrl: ep.feedUrl,
+  }
+}
+
+export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<CustomEpisodeRecord> {
+  const now = Date.now()
+  const slug = `yt_${video.videoId}`
+  const existing = await db.customEpisodes.get(slug)
+  const record: CustomEpisodeRecord = {
+    slug,
+    title: video.title.trim() || `YouTube (${video.videoId})`,
+    show: `YouTube · ${video.author}`,
+    speaker: video.author || 'YouTube',
+    date: existing?.date || new Date(now).toISOString().slice(0, 10),
+    duration: video.duration || existing?.duration || 0,
+    cover: video.cover || `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`,
+    audioUrl: video.audioUrl || '',
+    youtubeId: video.videoId,
+    feedUrl: video.sourceUrl,
+    sentences: video.sentences.length ? video.sentences : (existing?.sentences ?? []),
+    keywords: existing?.keywords ?? [],
+    addedAt: existing?.addedAt ?? now,
+    updatedAt: now,
+  }
+  await db.customEpisodes.put(record)
+  notifyCustomEpisodes()
+  return record
+}
+
+export async function importRemoteEpisode(input: {
+  title: string
+  show: string
+  speaker?: string
+  date?: string
+  duration?: number
+  cover?: string
+  audioUrl: string
+  feedUrl?: string
+  description?: string
+}): Promise<CustomEpisodeRecord> {
+  const now = Date.now()
+  // Deduplicate by exact audioUrl if already imported
+  const all = await db.customEpisodes.toArray()
+  const existing = all.find(item => item.audioUrl && item.audioUrl === input.audioUrl)
+  if (existing) return existing
+
+  const slug = `custom_${now}_${Math.random().toString(36).slice(2, 6)}`
+  const record: CustomEpisodeRecord = {
+    slug,
+    title: input.title.trim() || 'Imported Episode',
+    show: input.show.trim() || '我的导入',
+    speaker: (input.speaker || input.show || '').trim(),
+    date: input.date || new Date(now).toISOString().slice(0, 10),
+    duration: input.duration || 0,
+    cover: input.cover || '',
+    audioUrl: input.audioUrl.trim(),
+    feedUrl: input.feedUrl,
+    description: input.description,
+    sentences: [],
+    keywords: [],
+    addedAt: now,
+    updatedAt: now,
+  }
+  await db.customEpisodes.put(record)
+  notifyCustomEpisodes()
+  return record
+}
+
+export async function importLocalAudioEpisode(file: File): Promise<CustomEpisodeRecord> {
+  const now = Date.now()
+  const title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || '本地音频'
+  const slug = `local_${now}_${Math.random().toString(36).slice(2, 6)}`
+  const record: CustomEpisodeRecord = {
+    slug,
+    title,
+    show: '本地音频',
+    speaker: '本地导入',
+    date: new Date(now).toISOString().slice(0, 10),
+    duration: 0,
+    cover: '',
+    audioUrl: '',
+    localAudioBlob: file,
+    localAudioMime: file.type || 'audio/mpeg',
+    sentences: [],
+    keywords: [],
+    addedAt: now,
+    updatedAt: now,
+  }
+  await db.customEpisodes.put(record)
+  notifyCustomEpisodes()
+  return record
+}
+
+export async function saveCustomEpisodeTranscript(
+  slug: string,
+  sentences: Sentence[],
+  keywords: Keyword[],
+): Promise<void> {
+  const existing = await db.customEpisodes.get(slug)
+  if (!existing) return
+  const lastEnd = sentences.length ? sentences[sentences.length - 1].end : existing.duration
+  await db.customEpisodes.put({
+    ...existing,
+    duration: existing.duration > 0 ? existing.duration : Math.round(lastEnd),
+    sentences,
+    keywords,
+    updatedAt: Date.now(),
+  })
+  notifyCustomEpisodes()
+}
+
+export async function deleteCustomEpisode(slug: string): Promise<void> {
+  const url = blobUrlCache.get(slug)
+  if (url) {
+    URL.revokeObjectURL(url)
+    blobUrlCache.delete(slug)
+  }
+  await db.customEpisodes.delete(slug)
+  notifyCustomEpisodes()
+}
