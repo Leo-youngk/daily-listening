@@ -684,6 +684,9 @@ export default function Player({ slug }: { slug: string }) {
       }
       const result = ep.sentences.length ? await translatePodcastTranscript({
         sentences: ep.sentences, keywords: ep.keywords, title: ep.title, partialClip: ep.transcriptPartial,
+      }, undefined, async partial => {
+        await saveCustomEpisodeTranscript(slug, partial.sentences, partial.keywords, partial.partialClip)
+        await p.refreshTalk(slug)
       }) : await transcribePodcastEpisode({
         audioUrl: ep.audioUrl || undefined,
         audioBlob: ep.localAudioBlob,
@@ -707,7 +710,7 @@ export default function Player({ slug }: { slug: string }) {
         <p>直接补充中文翻译，保留现有字幕和时间轴。</p>
       </div>
       <button type="button" className="pill-button is-small" onClick={() => void handleGenerateSubtitles()} disabled={transcribing}>
-        {transcribing ? <><Loader2Icon className="spin" /> 正在翻译…</> : <><SparklesIcon /> 生成中文翻译</>}
+        {transcribing ? <><Loader2Icon className="spin" /> 翻译中 {Math.round(sentences.filter(sentence => sentence.zh?.trim()).length / Math.max(1, sentences.length) * 100)}%</> : <><SparklesIcon /> 生成中文翻译</>}
       </button>
       {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
     </div>

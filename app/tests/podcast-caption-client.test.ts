@@ -25,3 +25,45 @@ it('makes no network request when the transcript is already translated', async (
   expect(await translatePodcastTranscript(req)).toBe(req)
   expect(fetchMock).not.toHaveBeenCalled()
 })
+
+it('bounds long episodes to 48 rows per request, three in flight, and reports saved progress', async () => {
+  let active=0,peak=0
+  const fetchMock=vi.fn(async(_url:string,init:RequestInit)=>{
+    active++;peak=Math.max(peak,active)
+    const rows=JSON.parse(String(init.body)).sentences as Array<{i:number;start:number;end:number;en:string}>
+    expect(rows.length).toBeLessThanOrEqual(48)
+    await new Promise(resolve=>setTimeout(resolve,0))
+    active--
+    return Response.json({sentences:rows.map(row=>({...row,zh:`翻译${row.i}`}))})
+  })
+  vi.stubGlobal('fetch',fetchMock)
+  const sentences=Array.from({length:307},(_,i)=>({i,start:i,end:i+1,en:`A sentence ${i}.`,zh:''}))
+  const saved:number[]=[]
+  const result=await translatePodcastTranscript({title:'Long request bound check',sentences,keywords:[]},undefined,partial=>{saved.push(partial.sentences.filter(s=>s.zh).length)})
+  expect(result.sentences).toHaveLength(307)
+  expect(result.sentences[306]).toMatchObject({start:306,zh:'翻译306'})
+  expect(peak).toBe(3)
+  expect(fetchMock).toHaveBeenCalledTimes(7)
+  expect(saved).toHaveLength(7)
+  expect(saved.at(-1)).toBe(307)
+  expect(saved.every((count,i)=>i===0 || count>saved[i-1])).toBe(true)
+})
+
+it('retains completed groups after a failed request and retries only the missing rows', async () => {
+ let fail=true
+ const fetchMock=vi.fn(async(_url:string,init:RequestInit)=>{
+  const rows=JSON.parse(String(init.body)).sentences as Array<{i:number;start:number;end:number;en:string}>
+  if(fail && rows[0].i===48) throw new Error('Temporary network failure')
+  return Response.json({sentences:rows.map(row=>({...row,zh:`保留翻译${row.i}`}))})
+ })
+ vi.stubGlobal('fetch',fetchMock)
+ const req={title:'Resume group check',sentences:Array.from({length:100},(_,i)=>({i,start:i,end:i+1,en:`Resume sentence ${i}.`,zh:''})),keywords:[]}
+ let saved=req.sentences
+ await expect(translatePodcastTranscript(req,undefined,partial=>{saved=partial.sentences})).rejects.toThrow('Temporary network failure')
+ expect(saved.filter(row=>row.zh)).toHaveLength(52)
+ fail=false
+ const result=await translatePodcastTranscript({...req,sentences:saved})
+ expect(result.sentences.every(row=>row.zh)).toBe(true)
+ expect(fetchMock).toHaveBeenCalledTimes(4)
+ expect(JSON.parse(fetchMock.mock.calls[3][1].body as string).sentences[0].i).toBe(48)
+})

@@ -204,26 +204,63 @@ export async function extractChapterVocab(
 export async function translatePodcastTranscript(
   req: { sentences: Sentence[]; keywords: Keyword[]; title: string; partialClip?: boolean },
   signal?: AbortSignal,
+  onProgress?: (result: { sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }) => Promise<void> | void,
 ): Promise<{ sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }> {
   const pending = req.sentences.filter(sentence => !sentence.zh?.trim())
   if (!pending.length) return req
-  const response = await fetch('/api/ai/translate-podcast', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: req.title, sentences: pending.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
-    signal,
-  })
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({})) as { error?: string }
-    throw new Error(error.error || '字幕翻译暂时未完成，请稍后重试')
-  }
-  const data = await response.json() as { sentences?: Sentence[]; keywords?: Keyword[] }
-  const translations = new Map((data.sentences ?? []).map(sentence => [sentence.i, sentence.zh]))
-  if (pending.some(sentence => !translations.get(sentence.i)?.trim())) throw new Error('字幕翻译不完整，请重试')
-  return {
-    sentences: req.sentences.map(sentence => sentence.zh?.trim() ? sentence : { ...sentence, zh: translations.get(sentence.i)! }),
-    keywords: req.keywords.length ? req.keywords : data.keywords ?? [],
+  type BatchResult = { sentences?: Sentence[]; keywords?: Keyword[] }
+  // Two model batches per HTTP request stay well below edge subrequest limits.
+  const groups: Sentence[][] = []
+  for (let i = 0; i < pending.length; i += 48) groups.push(pending.slice(i, i + 48))
+  const translations = new Map<number, string>()
+  let keywords: Keyword[] = []
+  let next = 0
+  let stopped = false
+  const snapshot = () => ({
+    sentences: req.sentences.map(sentence => sentence.zh?.trim() ? sentence : { ...sentence, zh: translations.get(sentence.i) || '' }),
+    keywords: req.keywords.length ? req.keywords : keywords,
     partialClip: req.partialClip,
+  })
+  // Serialize progress writes so an older snapshot cannot overwrite newer Chinese.
+  let progress = Promise.resolve()
+  const worker = async () => {
+    while (!stopped && next < groups.length) {
+      const index = next++
+      const group = groups[index]
+      signal?.throwIfAborted()
+      const identity = JSON.stringify({title:req.title, sentences:group.map(({i,en})=>({i,en}))})
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
+      const key = 'podcast-zh-v2:' + Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
+      let data = await getCached<BatchResult>(key)
+      if (!data) {
+        const response = await fetch('/api/ai/translate-podcast', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: req.title, sentences: group.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
+          signal,
+        })
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({})) as { error?: string }
+          throw new Error(error.error || '字幕翻译暂时未完成，请重试；已完成的中文会保留')
+        }
+        data = await response.json() as BatchResult
+      }
+      const rows = new Map((data.sentences ?? []).map(sentence => [sentence.i, sentence.zh]))
+      if (group.some(sentence => !rows.get(sentence.i)?.trim())) throw new Error('字幕翻译不完整，请重试')
+      await putCached(key, data)
+      for (const sentence of group) translations.set(sentence.i, rows.get(sentence.i)!)
+      if (index === 0) keywords = data.keywords ?? []
+      if (onProgress) {
+        const current = snapshot()
+        progress = progress.then(() => onProgress(current)).then(() => {})
+        await progress
+      }
+    }
   }
+  const results = await Promise.allSettled(Array.from({length:Math.min(3,groups.length)},()=>worker().catch(error=>{stopped=true;throw error})))
+  await progress
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+  if (failure) throw failure.reason
+  return snapshot()
 }
 
 /** 外部播客音频 AI 自动转写与双语对齐 */

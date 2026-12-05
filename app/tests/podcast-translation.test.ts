@@ -149,3 +149,14 @@ describe('built-in Ling podcast translation', () => {
       .toBe('{"translations":[]}')
   })
 })
+
+it('rejects oversized direct translation requests before spending model quota', async () => {
+ const fetchMock=vi.fn()
+ vi.stubGlobal('fetch',fetchMock)
+ const result=await translate({
+  request:new Request('https://app.test/api/ai/translate-podcast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sentences:Array.from({length:97},(_,i)=>line(i))})}),
+  env:{LING_API_KEY:'test-secret',ASSETS:{fetch}},waitUntil:()=>{},
+ })
+ expect(result.status).toBe(413)
+ expect(fetchMock).not.toHaveBeenCalled()
+})
