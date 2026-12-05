@@ -16,3 +16,6 @@
 
 /api/*
   Cache-Control: no-store
+
+/lexicon/*
+  Cache-Control: public, max-age=31536000, immutable

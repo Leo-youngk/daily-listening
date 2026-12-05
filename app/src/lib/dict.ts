@@ -2,6 +2,7 @@
  * 查词的两层缓存：
  *   1. 基础词典 —— /dict/<分片>.json?v=<版本>，只覆盖本语料，节目换代或 ECDICT 升级时整体更换。
  *      Pages 上 /dict/* 是一年 immutable，地址必须带版本号，否则老用户会一直拿到旧分片。
+ *   导入内容的库外词从完整 ECDICT 静态分片补齐，查询无需模型。
  *   2. 上下文判义 —— 按 词条 + 词序 + 整句哈希 + 模型版本 缓存，同一个词在不同句子里互不复用。
  * 失败结果一律不写长期缓存。
  */
@@ -23,11 +24,31 @@ const CONTEXT_CACHE_LIMIT = 400
 const CONTEXT_CACHE_TTL = 1000 * 60 * 60 * 24 * 30
 
 const shardPromises = new Map<string, Promise<DictShard | null>>()
+export const GENERAL_DICT_VERSION = 'ecdict-39cfb96'
+const generalShards = new Map<string, Promise<DictShard | null>>()
+
+async function lookupGeneralWord(word: string): Promise<DictEntry | undefined> {
+  if (!word) return undefined
+  const key = word.replace(/[^a-z]/g, '').slice(0, 3).padEnd(3, '_')
+  let task = generalShards.get(key)
+  if (!task) {
+    task = fetch(`/lexicon/${GENERAL_DICT_VERSION}/${key}.json`, {
+      signal: AbortSignal.timeout(8000),
+    }).then(async response => response.ok ? await response.json() as DictShard : null).catch(() => null)
+    generalShards.set(key, task)
+    const pending = task
+    void task.then(result => {
+      if (!result && generalShards.get(key) === pending) generalShards.delete(key)
+    })
+    if (generalShards.size > 48) generalShards.delete(generalShards.keys().next().value!)
+  }
+  return (await task)?.entries?.[word]
+}
 
 function loadShard(key: string): Promise<DictShard | null> {
   const cached = shardPromises.get(key)
   if (cached) return cached
-  const task = fetch(`/dict/${key}.json?v=${DICT_VERSION}`)
+  const task = fetch(`/dict/${key}.json?v=${DICT_VERSION}`, { signal: AbortSignal.timeout(6000) })
     .then(res => (res.ok ? res.json() as Promise<DictShard> : null))
     .catch(() => null)
   shardPromises.set(key, task)
@@ -65,6 +86,10 @@ export interface LocalLookup {
 export function prefetchLookup(sentence: string, wordIndex: number): void {
   const tokens = tokenizeSentence(sentence).map(t => normalizeTerm(t.text))
   void loadEntries(phraseCandidates(tokens, wordIndex))
+  const word = tokens[wordIndex]
+  if (word) void loadEntries([word]).then(entries => {
+    if (!entries.get(word)?.senses.length) void lookupGeneralWord(word)
+  })
 }
 
 export async function lookupLocal(
@@ -78,12 +103,17 @@ export async function lookupLocal(
   // 候选词组并行加载；单词所在分片先单独取结果，让 UI 先显示可用的基础释义。
   const allEntriesPromise = loadEntries(candidates)
   const wordEntries = await loadEntries(word ? [word] : [])
-  if (wordEntries.has(word)) onPartial?.({ term: word, entry: wordEntries.get(word) })
+  let wordEntry = wordEntries.get(word)
+  if (wordEntry?.senses.length) onPartial?.({ term: word, entry: wordEntry })
+  else {
+    wordEntry = await lookupGeneralWord(word) ?? wordEntry
+    if (wordEntry) onPartial?.({ term: word, entry: wordEntry })
+  }
 
   const entries = await allEntriesPromise
-  const phrase = candidates.find(c => c !== word && entries.has(c))
+  const phrase = candidates.find(c => c !== word && entries.get(c)?.senses.length)
   const term = phrase ?? word
-  return { term, entry: entries.get(term) ?? entries.get(word), candidates }
+  return { term, entry: (phrase ? entries.get(phrase) : wordEntry) ?? entries.get(word), candidates }
 }
 
 interface CachedSense extends LookupResult {
@@ -126,11 +156,14 @@ export function senseCacheKeyOf(req: LookupRequest): string {
 }
 
 export async function lookupContext(req: LookupRequest, signal: AbortSignal): Promise<LookupResult> {
+  signal.throwIfAborted()
+  const cached = readCachedSense(senseCacheKeyOf(req))
+  if (cached) return cached
   const res = await fetch('/api/lookup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(req),
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
   })
   const data = await res.json() as LookupResult
   if (!res.ok && res.status !== 429) throw new Error(`lookup failed: ${res.status}`)

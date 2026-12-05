@@ -36,6 +36,9 @@ jobs:
       - name: 校验语料数据
         run: python scripts/validate_data.py
 
+      - name: 构建导入内容英汉词典
+        run: python scripts/build_lexicon.py
+
       - name: 类型检查
         working-directory: app
         run: npm run typecheck

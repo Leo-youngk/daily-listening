@@ -19,17 +19,19 @@ export default function DictPanel({ target, onClose }: { target: DictTarget; onC
   const [local, setLocal] = useState<{ term: string; entry?: DictEntry } | null>(null)
   const [localState, setLocalState] = useState<'loading' | 'done'>('loading')
   const [sense, setSense] = useState<LookupResult | null>(null)
-  const [contextState, setContextState] = useState<ContextState>('loading')
+  const [contextState, setContextState] = useState<ContextState>('idle')
+  const [contextRequest, setContextRequest] = useState<{ key: string; attempt: number } | null>(null)
   const [added, setAdded] = useState<'idle' | 'added' | 'exists' | 'failed' | 'saving'>('idle')
 
   const { word, sentence, wordIndex } = target
 
   useEffect(() => {
     let alive = true
-    const controller = new AbortController()
     setLocal(null)
     setLocalState('loading')
     setSense(null)
+    setContextRequest(null)
+    setContextState('idle')
     setAdded('idle')
 
     void lookupLocal(sentence, wordIndex, result => {
@@ -50,27 +52,31 @@ export default function DictPanel({ target, onClose }: { target: DictTarget; onC
     if (cached) {
       setSense(cached)
       setContextState('ok')
-      return () => { alive = false; controller.abort() }
+      return () => { alive = false }
     }
 
-    setContextState('loading')
-    lookupContext(target, controller.signal)
-      .then(result => {
-        if (!alive) return
-        setSense(result)
-        setContextState(result.source === 'ai' && result.contextMeaning ? 'ok' : 'degraded')
-      })
-      .catch(error => {
-        if (!alive || controller.signal.aborted) return
-        console.error('context lookup failed', error)
-        setContextState('degraded')
-      })
-
-    return () => { alive = false; controller.abort() }
+    return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [word, sentence, wordIndex])
 
-  const headword = sense?.term ?? local?.term ?? word
+  useEffect(() => {
+    if (contextRequest?.key !== senseCacheKeyOf(target)) return
+    const controller = new AbortController()
+    setContextState('loading')
+    lookupContext(target, controller.signal)
+      .then(result => {
+        if (controller.signal.aborted) return
+        setSense(result)
+        setContextState(result.source === 'ai' && result.contextMeaning ? 'ok' : 'degraded')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setContextState('degraded')
+      })
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contextRequest, word, sentence, wordIndex])
+
+  const headword = (sense?.source === 'ai' ? sense.term : undefined) ?? local?.term ?? word
   const phonetic = sense?.phonetic || local?.entry?.ph || ''
   // 上下文义项优先，其余常用义项来自本地 ECDICT
   const otherMeanings = sense?.otherMeanings?.length
@@ -140,13 +146,6 @@ export default function DictPanel({ target, onClose }: { target: DictTarget; onC
             </button>
           </div>
 
-          {contextState === 'loading' && (
-            <div className="dict-sense">
-              <p className="dict-label">本句义</p>
-              <div className="skeleton dict-sense-skeleton" />
-            </div>
-          )}
-
           {contextState === 'ok' && sense && (
             <div className="dict-sense">
               <p className="dict-label">
@@ -159,7 +158,7 @@ export default function DictPanel({ target, onClose }: { target: DictTarget; onC
           )}
 
           {contextState === 'degraded' && (
-            <p className="dict-degraded">上下文判义暂不可用，当前显示常用词典义项</p>
+            <p role="status" className="dict-degraded">本句解释暂时不可用，可以重试</p>
           )}
 
           {localState === 'loading' && <div className="skeleton dict-line-skeleton" />}
@@ -180,8 +179,19 @@ export default function DictPanel({ target, onClose }: { target: DictTarget; onC
             <p className="dict-en">{local.entry.en}</p>
           )}
 
-          {localState === 'done' && otherMeanings.length === 0 && contextState !== 'loading' && (
+          {localState === 'done' && otherMeanings.length === 0 && contextState !== 'ok' && (
             <p className="dict-degraded">词典里没有收录这个词</p>
+          )}
+
+          {contextState !== 'ok' && (
+            <button
+              type="button"
+              className="pill-button is-soft is-small"
+              disabled={contextState === 'loading'}
+              onClick={() => setContextRequest(previous => ({ key: senseCacheKeyOf(target), attempt: (previous?.attempt ?? 0) + 1 }))}
+            >
+              {contextState === 'loading' ? '正在解释本句…' : contextState === 'degraded' ? '重试本句解释' : '结合原句解释'}
+            </button>
           )}
 
           <p className="dict-sentence" lang="en">{sentence}</p>

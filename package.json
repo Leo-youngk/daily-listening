@@ -12,7 +12,8 @@
     "lint": "npm run lint --workspace=app",
     "typecheck": "npm run typecheck --workspace=app",
     "test": "npm run test --workspace=app",
-    "preview": "NODE_ENV=production node server.ts"
+    "preview": "NODE_ENV=production node server.ts",
+    "predev": "python scripts/build_lexicon.py"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

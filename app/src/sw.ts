@@ -47,3 +47,10 @@ registerRoute(/\/covers\/.*\.(jpg|jpeg|webp)$/, new CacheFirst({
   cacheName: 'cover-cache-v3',
   plugins: [new CacheableResponsePlugin({ statuses: [200] }), new ExpirationPlugin({ maxEntries: 320, maxAgeSeconds: 60 * 60 * 24 * 180 })],
 }))
+
+registerRoute(({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/lexicon/'),
+  new CacheFirst({
+    cacheName: 'general-dict-ecdict-39cfb96',
+    plugins: [new CacheableResponsePlugin({ statuses: [200] }), new ExpirationPlugin({ maxEntries: 160, maxAgeSeconds: 60 * 60 * 24 * 180 })],
+  }),
+)

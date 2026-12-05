@@ -16,7 +16,7 @@ import { loadSettings, recordStudy } from '../lib/storage'
 import { HighlightedSentence } from '../components/ExampleSentence'
 
 type Item = { kind: 'review' | 'new'; term: string }
-type Phase = 'loading' | 'intro' | 'front' | 'back' | 'learn' | 'done' | 'empty'
+type Phase = 'loading' | 'intro' | 'front' | 'back' | 'learn' | 'known' | 'done' | 'empty'
 interface Prepared {
   example?: CardExample
   url?: string
@@ -31,7 +31,7 @@ const GRADE_LABEL: Record<number, string> = {
 
 /**
  * 一轮背词：先复习到期的卡，再学今天的新词。
- * 新词：认识就标熟跳过；不认识就看一遍释义和原声，10 分钟后在本轮末尾再考一次。
+ * 新词：认识后显示释义并标熟，确认后继续；不认识就看一遍释义和原声，10 分钟后在本轮末尾再考一次。
  * 所有卡片正面自动播放一句真人原声（点击回调里同步起播，满足 iOS 手势限制）。
  */
 export default function Review() {
@@ -45,6 +45,7 @@ export default function Review() {
   const [playing, setPlaying] = useState(false)
   const [done, setDone] = useState({ reviewed: 0, learned: 0, known: 0 })
   const [error, setError] = useState<string | null>(null)
+  const [knownState, setKnownState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const prepared = useRef(new Map<string, Prepared>())
   const pendingWrites = useRef(new Map<string, Promise<CardRecord | undefined>>())
   const counts = useRef({ due: 0, fresh: 0 })
@@ -128,6 +129,7 @@ export default function Review() {
   const advance = (nextQueue: Item[]) => {
     stopClip()
     setPlaying(false)
+    setKnownState('idle')
     const nextPos = pos + 1
     setQueue(nextQueue)
     setPos(nextPos)
@@ -152,12 +154,20 @@ export default function Review() {
   const meaning = card?.meaning || bookWord?.zh || ''
   const phonetic = card?.phonetic || bookWord?.ph || ''
 
-  const onKnown = () => {
-    if (!item) return
-    advance(queue)
-    setDone(d => ({ ...d, known: d.known + 1 }))
-    void markKnown({ term: item.term, kind: 'word', inBook: true, meaning, phonetic })
-    recordStudy()
+  const onKnown = async () => {
+    if (!item || knownState === 'saving' || knownState === 'saved') return
+    setPhase('known')
+    setKnownState('saving')
+    setError(null)
+    try {
+      await markKnown({ term: item.term, kind: 'word', inBook: true, meaning, phonetic })
+      setDone(d => ({ ...d, known: d.known + 1 }))
+      recordStudy()
+      setKnownState('saved')
+    } catch {
+      setError('保存失败，请重试')
+      setKnownState('failed')
+    }
   }
 
   const onLearned = () => {
@@ -223,7 +233,7 @@ export default function Review() {
         </div>
       )}
 
-      {item && (phase === 'front' || phase === 'back' || phase === 'learn') && (
+      {item && (phase === 'front' || phase === 'back' || phase === 'learn' || phase === 'known') && (
         <main className="review-card overflow-y-auto vertical-scroll">
           <div className="review-word-row">
             <h1 className="review-word">{item.term}</h1>
@@ -247,7 +257,7 @@ export default function Review() {
             <p className="review-no-clip">这个词在已收录的节目里还没有出现过，暂无原声例句</p>
           )}
 
-          {(phase === 'back' || phase === 'learn') && (
+          {(phase === 'back' || phase === 'learn' || phase === 'known') && (
             <div className="review-answer">
               <p className="review-meaning">{meaning || '（暂无释义）'}</p>
               {example?.zh && <p className="review-example-zh">{example.zh}</p>}
@@ -263,12 +273,24 @@ export default function Review() {
         <footer className="review-actions safe-bottom">
           {item.kind === 'new' ? (
             <div className="review-buttons two">
-              <button className="pill-button is-soft is-large" onClick={onKnown}>认识，跳过</button>
+              <button className="pill-button is-soft is-large" onClick={() => { void onKnown() }}>认识</button>
               <button className="pill-button is-large" onClick={() => setPhase('learn')}>不认识</button>
             </div>
           ) : (
             <button className="pill-button is-large is-wide" onClick={() => setPhase('back')}>显示释义</button>
           )}
+        </footer>
+      )}
+
+      {item && phase === 'known' && (
+        <footer className="review-actions safe-bottom">
+          <button
+            className="pill-button is-large is-wide"
+            disabled={knownState === 'saving'}
+            onClick={() => { if (knownState === 'failed') void onKnown(); else advance(queue) }}
+          >
+            {knownState === 'saving' ? '保存中…' : knownState === 'failed' ? '重试保存' : '下一个'}
+          </button>
         </footer>
       )}
 
