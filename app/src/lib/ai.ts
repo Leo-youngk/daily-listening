@@ -232,18 +232,25 @@ export async function translatePodcastTranscript(
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
       const key = 'podcast-zh-v2:' + Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
       let data = await getCached<BatchResult>(key)
-      if (!data) {
-        const response = await fetch('/api/ai/translate-podcast', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: req.title, includeKeywords: index === 0, sentences: group.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
-          signal,
-        })
-        if (!response.ok) {
-          const error = await response.json().catch(() => ({})) as { error?: string }
-          throw new Error(error.error || '字幕翻译暂时未完成，请重试；已完成的中文会保留')
+      for (let attempt = 0; !data && attempt < 2; attempt++) {
+        let retryable = true
+        try {
+          const response = await fetch('/api/ai/translate-podcast', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: req.title, includeKeywords: index === 0 && !req.keywords.length, sentences: group.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
+            signal,
+          })
+          if (!response.ok) {
+            retryable = response.status >= 500 || response.status === 408
+            const error = await response.json().catch(() => ({})) as { error?: string }
+            throw new Error(error.error || '字幕翻译暂时未完成，请重试；已完成的中文会保留')
+          }
+          data = await response.json() as BatchResult
+        } catch (error) {
+          if (signal?.aborted || !retryable || attempt === 1) throw error
         }
-        data = await response.json() as BatchResult
       }
+      if (!data) throw new Error('字幕翻译暂时未完成，请重试')
       const rows = new Map((data.sentences ?? []).map(sentence => [sentence.i, sentence.zh]))
       if (group.some(sentence => !rows.get(sentence.i)?.trim())) throw new Error('字幕翻译不完整，请重试')
       await putCached(key, data)

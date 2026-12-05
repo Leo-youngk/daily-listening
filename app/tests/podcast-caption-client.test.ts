@@ -64,6 +64,21 @@ it('retains completed groups after a failed request and retries only the missing
  fail=false
  const result=await translatePodcastTranscript({...req,sentences:saved})
  expect(result.sentences.every(row=>row.zh)).toBe(true)
+ expect(fetchMock).toHaveBeenCalledTimes(5)
+ expect(JSON.parse(fetchMock.mock.calls[4][1].body as string).sentences[0].i).toBe(48)
+})
+
+it('automatically retries one transient server failure without repeating successful groups', async () => {
+ let failures=0
+ const fetchMock=vi.fn(async(_url:string,init:RequestInit)=>{
+  const rows=JSON.parse(String(init.body)).sentences as Array<{i:number;start:number;end:number;en:string}>
+  if(rows[0].i===48 && failures++===0)return Response.json({error:'Temporary upstream failure'},{status:502})
+  return Response.json({sentences:rows.map(row=>({...row,zh:`自动重试${row.i}`}))})
+ })
+ vi.stubGlobal('fetch',fetchMock)
+ const sentences=Array.from({length:100},(_,i)=>({i,start:i,end:i+1,en:`Transient check ${i}.`,zh:''}))
+ const result=await translatePodcastTranscript({title:'Automatic group retry',sentences,keywords:[]})
+ expect(result.sentences.every(row=>row.zh)).toBe(true)
  expect(fetchMock).toHaveBeenCalledTimes(4)
- expect(JSON.parse(fetchMock.mock.calls[3][1].body as string).sentences[0].i).toBe(48)
+ expect(fetchMock.mock.calls.filter(([,init])=>JSON.parse(String(init.body)).sentences[0].i===0)).toHaveLength(1)
 })
