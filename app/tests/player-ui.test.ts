@@ -10,6 +10,7 @@ const state = vi.hoisted(() => {
     i: index, start: index * 10, end: (index + 1) * 10, en: `Sentence number ${index}.`, zh: `第${index}句`, w: [index * 10, index * 10 + 1],
   }))
   return {
+    activeSlug: 'ui-test' as string | null, hasMetadata: true, playTalk: vi.fn(),
     time: 1, currentIdx: 0, visible: [0], playing: true, loading: false,
     sentences, scrollToIndex: vi.fn(), seek: vi.fn(),
     talk: { slug: 'ui-test', title: 'UI test', sentences, category: 'bbc6min' },
@@ -17,8 +18,8 @@ const state = vi.hoisted(() => {
 })
 vi.mock('../src/store/PlayerContext', () => ({
   usePlayer: () => ({
-    talk: state.loading ? null : state.talk, slug: 'ui-test', manifestReady: true, playing: state.playing, subtitleOffset: 0,
-    manifest: [{ slug: 'ui-test', title: 'UI test', category: 'bbc6min', cover: '/cover-test.jpg' }],
+    talk: state.loading ? null : state.talk, slug: state.activeSlug, playTalk: state.playTalk, manifestReady: true, playing: state.playing, subtitleOffset: 0,
+    manifest: state.hasMetadata ? [{ slug: 'ui-test', title: 'UI test', category: 'bbc6min', cover: '/cover-test.jpg' }] : [],
     getSubtitleTime: () => state.time, sentenceAt: (time: number) => Math.min(3, Math.floor(time / 10)),
     setRate: () => {}, seek: state.seek, toggle: () => {}, loop: 0,
   }),
@@ -54,6 +55,7 @@ async function render() { await act(async () => root.render(createElement(Player
 beforeEach(async () => {
   localStorage.clear()
   saveSettings({ playerView: 'text', autoScroll: true })
+  state.activeSlug = 'ui-test'; state.hasMetadata = true; state.playTalk.mockClear()
   state.time = 1; state.currentIdx = 0; state.visible = [0]; state.playing = true; state.loading = false
   state.scrollToIndex.mockClear(); state.seek.mockClear(); frames.clear(); now = 0
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -123,4 +125,15 @@ it('进入后台停止字幕绘制，返回前台恢复绘制', async () => {
   hidden = false
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
   expect(frames.size).toBeGreaterThan(0)
+})
+
+it('导入记录晚于导航加入目录时自动起播，不会停留在空播放器', async () => {
+  state.activeSlug = null
+  state.hasMetadata = false
+  state.loading = true
+  await render()
+  expect(state.playTalk).not.toHaveBeenCalled()
+  state.hasMetadata = true
+  await render()
+  expect(state.playTalk).toHaveBeenCalledExactlyOnceWith('ui-test')
 })

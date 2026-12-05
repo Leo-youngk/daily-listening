@@ -429,11 +429,10 @@ export default function Player({ slug }: { slug: string }) {
   const sentencesRef = useRef<Sentence[]>(sentences)
   sentencesRef.current = sentences
 
-  // 切换到本篇（等 manifest 就绪，避免深链进入时的竞态）
+  // 导入记录会晚于导航进入目录，等目标条目出现后再起播。
   useEffect(() => {
-    if (p.manifestReady && p.slug !== slug) p.playTalk(slug)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, p.manifestReady])
+    if (meta && p.slug !== slug) p.playTalk(slug)
+  }, [meta, slug, p.slug, p.playTalk])
 
   // 应用倍速
   useEffect(() => { p.setRate(settings.rate) }, [settings.rate]) // eslint-disable-line
