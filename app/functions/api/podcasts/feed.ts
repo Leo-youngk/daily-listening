@@ -25,6 +25,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
     if (appleMatch) {
       const lookupRes = await fetch(`https://itunes.apple.com/lookup?id=${appleMatch[1]}&entity=podcast`, {
         headers: { 'User-Agent': 'DailyListeningPodcastClient/1.0' },
+        signal: AbortSignal.any([context.request.signal, AbortSignal.timeout(6000)]),
       })
       if (lookupRes.ok) {
         const lookup = await lookupRes.json() as { results?: Array<{ feedUrl?: string }> }
@@ -66,6 +67,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
         Accept: 'application/rss+xml, application/xml, text/xml, */*',
       },
       redirect: 'follow',
+      signal: AbortSignal.any([context.request.signal, AbortSignal.timeout(12000)]),
     })
     if (!upstream.ok) return jsonResp({ error: `播客源返回 HTTP ${upstream.status}` }, 502)
 

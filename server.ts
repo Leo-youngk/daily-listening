@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
+import { searchPodcastDirectory } from './app/src/lib/podcast-directory.ts'
 import { extractYoutubeVideoId, fetchYoutubeEpisode } from './app/functions/_lib/youtube.ts'
 import { audioMimeType, base64AudioPayload, base64AudioTooLarge, MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './app/src/lib/podcast-audio.ts'
 
@@ -923,41 +924,7 @@ app.get('/api/podcasts/search', async (req: Request, res: Response) => {
       return
     }
 
-    const url = `https://itunes.apple.com/search?media=podcast&entity=podcast&limit=20&term=${encodeURIComponent(q)}`
-    const upstream = await fetch(url, {
-      headers: { 'User-Agent': 'DailyListeningPodcastClient/1.0' },
-    })
-    if (!upstream.ok) {
-      res.status(502).json({ error: `播客搜索服务暂时不可用（HTTP ${upstream.status}）` })
-      return
-    }
-    const data = await upstream.json() as {
-      results?: {
-        collectionId?: number
-        collectionName?: string
-        artistName?: string
-        artworkUrl600?: string
-        artworkUrl100?: string
-        feedUrl?: string
-        primaryGenreName?: string
-        trackCount?: number
-        collectionViewUrl?: string
-      }[]
-    }
-
-    const results = (data.results ?? [])
-      .filter(item => item.feedUrl || item.collectionViewUrl)
-      .map(item => ({
-        id: String(item.collectionId ?? item.feedUrl ?? item.collectionName),
-        title: item.collectionName ?? 'Untitled Podcast',
-        author: item.artistName ?? '',
-        artwork: item.artworkUrl600 || item.artworkUrl100 || '',
-        feedUrl: item.feedUrl ?? '',
-        genre: item.primaryGenreName ?? '',
-        episodeCount: item.trackCount ?? 0,
-        sourceUrl: item.collectionViewUrl ?? item.feedUrl ?? '',
-      }))
-
+    const results = await searchPodcastDirectory(q)
     const payload = { results }
     searchCache.set(cacheKey, payload, 1000 * 60 * 10)
     res.setHeader('Cache-Control', 'public, max-age=300')

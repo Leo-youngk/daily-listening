@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -104,22 +104,48 @@ export default function PodcastImportSheet({
   const [importedIds, setImportedIds] = useState<Set<string>>(() => new Set())
   const [localError, setLocalError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const searchRequest = useRef<AbortController | null>(null)
+  const feedRequest = useRef<AbortController | null>(null)
+
+  useEffect(() => () => {
+    searchRequest.current?.abort()
+    feedRequest.current?.abort()
+  }, [open, mode])
+
+  const changeQuery = (value: string) => {
+    searchRequest.current?.abort()
+    feedRequest.current?.abort()
+    setSearching(false)
+    setLoadingFeed(false)
+    setQuery(value)
+    setResults([])
+    setSearchError(null)
+    setFeedError(null)
+  }
 
   const runSearch = async (term: string) => {
     const clean = term.trim()
     if (!clean) return
+    searchRequest.current?.abort()
+    feedRequest.current?.abort()
+    const controller = new AbortController()
+    searchRequest.current = controller
     setQuery(clean)
     setActiveFeed(null)
+    setResults([])
+    setFeedError(null)
+    setLoadingFeed(false)
     setSearching(true)
     setSearchError(null)
     try {
-      const list = await searchPodcasts(clean)
+      const list = await searchPodcasts(clean, controller.signal)
+      if (controller.signal.aborted) return
       setResults(list)
-      if (!list.length) setSearchError('没有找到匹配的播客，可以尝试英文节目名或切换到「RSS链接」')
+      if (!list.length) setSearchError('没有找到匹配的播客，可以尝试其他节目名')
     } catch (err) {
-      setSearchError(err instanceof Error ? err.message : '搜索失败，请稍后重试')
+      if (!controller.signal.aborted) setSearchError(err instanceof Error ? err.message : '搜索失败，请稍后重试')
     } finally {
-      setSearching(false)
+      if (searchRequest.current === controller) setSearching(false)
     }
   }
 
@@ -165,15 +191,19 @@ export default function PodcastImportSheet({
       void runYoutubeFetch(clean)
       return
     }
+    feedRequest.current?.abort()
+    const controller = new AbortController()
+    feedRequest.current = controller
     setLoadingFeed(true)
     setFeedError(null)
     try {
-      const feed = await fetchPodcastFeed(clean)
+      const feed = await fetchPodcastFeed(clean, controller.signal)
+      if (controller.signal.aborted) return
       setActiveFeed(feed)
     } catch (err) {
-      setFeedError(err instanceof Error ? err.message : '无法解析该播客源，请尝试其他链接或本地导入')
+      if (!controller.signal.aborted) setFeedError(err instanceof Error ? err.message : '无法读取该播客源，请重试')
     } finally {
-      setLoadingFeed(false)
+      if (feedRequest.current === controller) setLoadingFeed(false)
     }
   }
 
@@ -236,6 +266,8 @@ export default function PodcastImportSheet({
             label="导入方式"
             onChange={next => {
               setMode(next)
+              setSearching(false)
+              setLoadingFeed(false)
               setFeedError(null)
               setLocalError(null)
               setYtError(null)
@@ -255,12 +287,16 @@ export default function PodcastImportSheet({
                   <input
                     type="search"
                     value={query}
-                    onChange={e => setQuery(e.target.value)}
+                    onChange={e => changeQuery(e.target.value)}
                     placeholder="搜索英文或中文播客，如 TED、BBC、Huberman…"
                     aria-label="搜索播客节目"
+                    enterKeyHint="search"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                   />
                 </label>
-                <button type="submit" className="pill-button is-small" disabled={searching || !query.trim()}>
+                <button type="submit" className="pill-button is-small" disabled={!query.trim()}>
                   {searching ? '搜索中' : '搜索'}
                 </button>
               </form>
@@ -283,7 +319,8 @@ export default function PodcastImportSheet({
                 </div>
               )}
 
-              {searchError && <p className="pod-err">{searchError}</p>}
+              {searchError && <p role="alert" className="pod-err">{searchError}</p>}
+              {feedError && <p role="alert" className="pod-err">{feedError}</p>}
 
               {(searching || loadingFeed) && (
                 <div className="pod-loading">

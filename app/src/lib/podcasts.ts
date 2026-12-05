@@ -6,16 +6,9 @@ import { db, notifyCustomEpisodes } from './db'
 import type { CustomEpisodeRecord } from './db'
 import type { Keyword, ManifestItem, Sentence, TalkData } from './types'
 
-export interface PodcastSearchResult {
-  id: string
-  title: string
-  author: string
-  artwork: string
-  feedUrl: string
-  genre: string
-  episodeCount: number
-  sourceUrl: string
-}
+export type { PodcastSearchResult } from './podcast-directory'
+import { searchPodcastDirectory } from './podcast-directory'
+import type { PodcastSearchResult } from './podcast-directory'
 
 export interface PodcastFeedEpisode {
   id: string
@@ -61,18 +54,46 @@ export function proxyAudioUrl(rawUrl: string): string {
   return `/api/podcasts/audio-proxy?url=${encodeURIComponent(rawUrl)}`
 }
 
+const searchCache = new Map<string, { results: PodcastSearchResult[]; expiresAt: number }>()
+
 export async function searchPodcasts(query: string, signal?: AbortSignal): Promise<PodcastSearchResult[]> {
-  const res = await fetch(`/api/podcasts/search?q=${encodeURIComponent(query)}`, { signal })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: '搜索失败' })) as { error?: string }
-    throw new Error(err.error || '搜索播客失败')
+  signal?.throwIfAborted()
+  const clean = query.trim().slice(0, 100)
+  if (!clean) return []
+  const key = clean.toLowerCase()
+  const cached = searchCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return cached.results
+
+  let results: PodcastSearchResult[]
+  try {
+    const response = await fetch(`/api/podcasts/search?q=${encodeURIComponent(clean)}`, {
+      signal: AbortSignal.any([AbortSignal.timeout(7000), ...(signal ? [signal] : [])]),
+    })
+    if (!response.ok) throw new Error('播客搜索暂时不可用')
+    const payload = await response.json() as { results?: PodcastSearchResult[] }
+    if (!Array.isArray(payload.results)) throw new Error('播客搜索结果无效')
+    results = payload.results
+  } catch {
+    signal?.throwIfAborted()
+    try {
+      results = await searchPodcastDirectory(clean, signal, 12000)
+    } catch {
+      signal?.throwIfAborted()
+      throw new Error('暂时无法连接播客目录，请稍后重试')
+    }
   }
-  const data = await res.json() as { results?: PodcastSearchResult[] }
-  return data.results ?? []
+  signal?.throwIfAborted()
+  if (results.length) {
+    searchCache.set(key, { results, expiresAt: Date.now() + 10 * 60_000 })
+    if (searchCache.size > 50) searchCache.delete(searchCache.keys().next().value!)
+  }
+  return results
 }
 
 export async function fetchPodcastFeed(url: string, signal?: AbortSignal): Promise<PodcastFeedResult> {
-  const res = await fetch(`/api/podcasts/feed?url=${encodeURIComponent(url)}`, { signal })
+  const res = await fetch(`/api/podcasts/feed?url=${encodeURIComponent(url)}`, {
+    signal: AbortSignal.any([AbortSignal.timeout(20_000), ...(signal ? [signal] : [])]),
+  })
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: '解析播客链接失败' })) as { error?: string }
     throw new Error(err.error || '解析播客链接失败')

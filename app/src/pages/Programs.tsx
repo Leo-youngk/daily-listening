@@ -258,10 +258,12 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
         </>
       )}
 
-      <PodcastImportSheet
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-      />
+      {importOpen && (
+        <PodcastImportSheet
+          open
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </div>
   )
 }
