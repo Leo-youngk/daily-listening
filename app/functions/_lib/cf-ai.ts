@@ -15,6 +15,7 @@ export interface AssetsBinding {
 }
 
 export interface CfEnv {
+  BROWSER?: import('@cloudflare/puppeteer').BrowserWorker
   AI?: WorkersAiBinding
   ASSETS: AssetsBinding
   GEMINI_API_KEY?: string

@@ -35,7 +35,7 @@ import { showName } from '../lib/types'
 import SentenceAiSheet from '../components/SentenceAiSheet'
 import type { SentenceTarget } from '../components/SentenceAiSheet'
 import { transcribePodcastEpisode, translatePodcastTranscript } from '../lib/ai'
-import { getCustomEpisode, saveCustomEpisodeTranscript } from '../lib/podcasts'
+import { getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
 import YouTubeEmbed from '../components/YouTubeEmbed'
 
 /** 字幕标注：在学的词铺底色，没学过的六级词加虚下划线；键是 normalizeTerm 后的表面形式 */
@@ -677,6 +677,11 @@ export default function Player({ slug }: { slug: string }) {
     try {
       const ep = await getCustomEpisode(slug)
       if (!ep) throw new Error('未找到导入播客记录')
+      if (ep.youtubeId && !ep.sentences.length) {
+        await refreshYoutubeEpisodeCaptions(slug)
+        await p.refreshTalk(slug)
+        return
+      }
       const result = ep.sentences.length ? await translatePodcastTranscript({
         sentences: ep.sentences, keywords: ep.keywords, title: ep.title, partialClip: ep.transcriptPartial,
       }) : await transcribePodcastEpisode({
@@ -843,8 +848,8 @@ export default function Player({ slug }: { slug: string }) {
         ) : talk?.isCustom ? (
           <div className="player-ai-sub-card">
             <div className="player-ai-sub-copy">
-              <strong>还没有双语字幕</strong>
-              <p>点击即可用 AI 听译音频，自动生成带时间轴的中英对照字幕与核心生词。</p>
+              <strong>{talk.youtubeId ? '获取视频字幕' : '还没有双语字幕'}</strong>
+              <p>{talk.youtubeId ? '优先获取视频原有英文字幕，获取后可直接补充中文翻译。' : '点击即可用 AI 听译音频，自动生成带时间轴的中英对照字幕与核心生词。'}</p>
             </div>
             <button
               type="button"
@@ -852,7 +857,7 @@ export default function Player({ slug }: { slug: string }) {
               onClick={() => void handleGenerateSubtitles()}
               disabled={transcribing}
             >
-              {transcribing ? <><Loader2Icon className="spin" /> 正在 AI 听译…</> : <><SparklesIcon /> AI 生成双语字幕</>}
+              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : '正在 AI 听译…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : 'AI 生成双语字幕'}</>}
             </button>
             {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
           </div>
@@ -888,8 +893,8 @@ export default function Player({ slug }: { slug: string }) {
         {view === 'text' && talk && sentences.length === 0 && talk.isCustom && (
           <div className="player-ai-sub-card is-text-view">
             <div className="player-ai-sub-copy">
-              <strong>为这期导入播客生成双语字幕</strong>
-              <p>AI 将直接听译音频内容，生成带时间轴的英文原稿、中文意译及重点词汇，生成后即可逐词查词和难句拆解。</p>
+              <strong>{talk.youtubeId ? '获取这期视频的字幕' : '为这期导入播客生成双语字幕'}</strong>
+              <p>{talk.youtubeId ? '获取 YouTube 原有字幕并保留时间轴，已有英文后即可生成中文翻译。' : 'AI 将直接听译音频内容，生成带时间轴的英文原稿、中文意译及重点词汇，生成后即可逐词查词和难句拆解。'}</p>
             </div>
             <button
               type="button"
@@ -897,7 +902,7 @@ export default function Player({ slug }: { slug: string }) {
               onClick={() => void handleGenerateSubtitles()}
               disabled={transcribing}
             >
-              {transcribing ? <><Loader2Icon className="spin" /> AI 听译与时间轴对齐中…</> : <><SparklesIcon /> 一键生成双语字幕</>}
+              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : 'AI 听译与时间轴对齐中…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : '一键生成双语字幕'}</>}
             </button>
             {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
           </div>

@@ -4,6 +4,7 @@
  */
 import type { CfPagesContext } from '../../_lib/cf-ai'
 import { getEdgeCache, jsonResp } from '../../_lib/cf-ai'
+import { fetchBrowserYoutubeEpisode } from '../../_lib/youtube-browser'
 import { extractYoutubeVideoId, fetchYoutubeEpisode } from '../../_lib/youtube'
 
 export const onRequestGet = async (context: CfPagesContext): Promise<Response> => {
@@ -15,16 +16,24 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   }
 
   const cache = getEdgeCache()
-  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v1/${videoId}`)
+  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v2/${videoId}`)
   if (cache) {
     const hit = await cache.match(cacheKey)
     if (hit) return hit
   }
 
   try {
-    const payload = await fetchYoutubeEpisode(videoId)
-    const resp = jsonResp(payload, 200, 1800)
-    if (cache) context.waitUntil(cache.put(cacheKey, resp.clone()))
+    let payload = await fetchYoutubeEpisode(videoId)
+    if (!payload.hasCaptions && context.env.BROWSER) {
+      try {
+        const browserPayload = await fetchBrowserYoutubeEpisode(videoId, context.env.BROWSER)
+        payload = { ...browserPayload, author: browserPayload.author || payload.author, duration: browserPayload.duration || payload.duration }
+      } catch {
+        // Metadata remains importable; this empty result is never cached and the player can retry.
+      }
+    }
+    const resp = jsonResp(payload, 200, payload.hasCaptions ? 1800 : 0)
+    if (cache && payload.hasCaptions) context.waitUntil(cache.put(cacheKey, resp.clone()))
     return resp
   } catch (err) {
     return jsonResp({ error: err instanceof Error ? err.message : '解析 YouTube 视频失败' }, 502)

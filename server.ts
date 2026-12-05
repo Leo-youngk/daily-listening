@@ -12,6 +12,7 @@ import { lookup as dnsLookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { searchPodcastDirectory } from './app/src/lib/podcast-directory.ts'
+import { searchYoutubeVideos } from './app/functions/_lib/youtube-search.ts'
 import { extractYoutubeVideoId, fetchYoutubeEpisode } from './app/functions/_lib/youtube.ts'
 import { parsePodcastTranslationInput, translatePodcastSentences } from './app/functions/_lib/podcast-translation.ts'
 import { audioMimeType, base64AudioPayload, base64AudioTooLarge, MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './app/src/lib/podcast-audio.ts'
@@ -1197,6 +1198,13 @@ app.get('/api/podcasts/audio-proxy', (req, res) => { void handleAudioProxy(req, 
 /**
  * 8. YouTube 视频链接解析：提取元数据、原生英中双语字幕与可选音频流
  */
+app.get('/api/youtube/search', async (req: Request, res: Response) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0,160) : ''
+  if (!q) {res.json({results:[]});return}
+  try {res.json({results:await searchYoutubeVideos(q)})}
+  catch {res.status(502).json({error:'YouTube 搜索暂不可用，请稍后重试'})}
+})
+
 app.get('/api/youtube/import', async (req: Request, res: Response) => {
   try {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : ''

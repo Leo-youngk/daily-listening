@@ -169,7 +169,7 @@ interface CaptionTrack {
   baseUrl?: string
 }
 
-interface PlayerResponseShape {
+export interface PlayerResponseShape {
   videoDetails?: {
     title?: string
     author?: string
@@ -196,18 +196,18 @@ async function fetchInnerTubePlayer(videoId: string): Promise<PlayerResponseShap
   const clients = [
     {
       clientName: 'ANDROID',
-      clientVersion: '19.29.37',
+      clientVersion: '20.10.38',
       androidSdkVersion: 34,
       hl: 'en',
       gl: 'US',
-      ua: 'com.google.android.youtube/19.29.37 (Linux; U; Android 14; US) gzip',
+      ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14; US) gzip',
     },
     {
       clientName: 'IOS',
-      clientVersion: '19.29.1',
+      clientVersion: '20.10.4',
       hl: 'en',
       gl: 'US',
-      ua: 'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
     },
     {
       clientName: 'ANDROID_TESTSUITE',
@@ -355,6 +355,15 @@ export async function fetchYoutubeEpisode(videoId: string): Promise<YoutubeImpor
     }
   }
 
+  return buildYoutubeEpisode(videoId, playerData, oembed)
+}
+
+export async function buildYoutubeEpisode(
+  videoId: string,
+  playerData: PlayerResponseShape | null,
+  oembed?: { title?: string; author_name?: string; thumbnail_url?: string } | null,
+): Promise<YoutubeImportPayload> {
+  const sourceUrl = `https://www.youtube.com/watch?v=${videoId}`
   const title = playerData?.videoDetails?.title || oembed?.title || `YouTube Video (${videoId})`
   const author = playerData?.videoDetails?.author || oembed?.author_name || 'YouTube'
   const duration = Number(playerData?.videoDetails?.lengthSeconds || 0) || 0
@@ -408,4 +417,29 @@ export async function fetchYoutubeEpisode(videoId: string): Promise<YoutubeImpor
     sentences,
     hasCaptions: sentences.length > 0,
   }
+}
+
+/** YouTube's native transcript panel exposes cue times even when timedtext is blocked. */
+export function parseYoutubeTranscriptDom(body: string, duration: number): YoutubeSentence[] {
+  const marker = body.indexOf('Search transcript')
+  if (marker < 0) return []
+  const rows = body.slice(marker + 'Search transcript'.length).split('\n').map(s => s.trim()).filter(Boolean)
+  const cues: RawCue[] = []
+  let current: RawCue | null = null
+  for (const row of rows) {
+    if (/^\d{1,2}(?::\d{2}){1,2}$/.test(row)) {
+      const start = row.split(':').reduce((n, part) => n * 60 + Number(part), 0)
+      if (current && start < current.start) break
+      if (current?.text) { current.end = start; cues.push(current) }
+      current = { start, end: duration || start + 3, text: '' }
+    } else if (current) {
+      // The accessibility timestamp repeats the visible timestamp in words.
+      if (/^[\d\s,:and]*(?:hours?|minutes?|seconds?)[\d\s,:andhoursminutec]*$/i.test(row)) continue
+      if (/^(?:English(?: \(auto-generated\))?|Sync to video time|Show transcript|Subscribe|Subscribed|Share|Download|Clip|Show more)$/i.test(row)) break
+      if (/^Chapter \d+:/i.test(row)) continue
+      current.text += (current.text ? ' ' : '') + row
+    }
+  }
+  if (current?.text) cues.push(current)
+  return alignZhToEn(mergeCuesIntoSentences(cues.filter(c => c.text && c.end > c.start)), [])
 }

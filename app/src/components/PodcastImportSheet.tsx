@@ -20,8 +20,9 @@ import {
   importYoutubeEpisode,
   isYoutubeUrl,
   searchPodcasts,
+  searchYoutubeVideos,
 } from '../lib/podcasts'
-import type { PodcastFeedEpisode, PodcastFeedResult, PodcastSearchResult, YoutubeImportResult } from '../lib/podcasts'
+import type { PodcastFeedEpisode, PodcastFeedResult, PodcastSearchResult, YoutubeImportResult, YoutubeSearchResult } from '../lib/podcasts'
 import { fmtDuration } from '../lib/format'
 import { navigate } from '../hooks/useHashRoute'
 
@@ -102,6 +103,9 @@ export default function PodcastImportSheet({
 
   const [importingId, setImportingId] = useState<string | null>(null)
   const [importedIds, setImportedIds] = useState<Set<string>>(() => new Set())
+  const [ytResults, setYtResults] = useState<YoutubeSearchResult[]>([])
+  const [ytImportId, setYtImportId] = useState<string | null>(null)
+  const ytRequest = useRef<AbortController | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const searchRequest = useRef<AbortController | null>(null)
@@ -110,6 +114,7 @@ export default function PodcastImportSheet({
   useEffect(() => () => {
     searchRequest.current?.abort()
     feedRequest.current?.abort()
+    ytRequest.current?.abort()
   }, [open, mode])
 
   const changeQuery = (value: string) => {
@@ -156,14 +161,40 @@ export default function PodcastImportSheet({
     setLoadingYt(true)
     setYtError(null)
     setYtPreview(null)
+    setYtResults([])
+    ytRequest.current?.abort()
+    const controller = new AbortController()
+    ytRequest.current = controller
     try {
-      const data = await fetchYoutubeVideo(clean)
+      if (!isYoutubeUrl(clean)) {
+        const results = await searchYoutubeVideos(clean, controller.signal)
+        if (!controller.signal.aborted) {
+          setYtResults(results)
+          if (!results.length) setYtError('没有找到视频，试试节目名、嘉宾名或英文标题')
+        }
+        return
+      }
+      const data = await fetchYoutubeVideo(clean, controller.signal)
       setYtPreview(data)
     } catch (err) {
-      setYtError(err instanceof Error ? err.message : '无法解析该 YouTube 链接，请确认链接有效')
+      if (!controller.signal.aborted) setYtError(err instanceof Error ? err.message : 'YouTube 搜索或解析失败，请重试')
     } finally {
-      setLoadingYt(false)
+      if (ytRequest.current === controller) setLoadingYt(false)
     }
+  }
+
+  const importYoutubeSearchResult = async (result: YoutubeSearchResult) => {
+    if (ytImportId) return
+    setYtImportId(result.videoId)
+    setYtError(null)
+    try {
+      const video = await fetchYoutubeVideo(result.url)
+      const saved = await importYoutubeEpisode(video)
+      onClose()
+      navigate(`/talk/${encodeURIComponent(saved.slug)}`)
+    } catch (error) {
+      setYtError(error instanceof Error ? error.message : '导入失败，请重试')
+    } finally { setYtImportId(null) }
   }
 
   const onConfirmYoutubeImport = async (openPlayer: boolean) => {
@@ -366,11 +397,11 @@ export default function PodcastImportSheet({
                 <label className="ios-searchbar-field w-full">
                   <VideoIcon className="ios-searchbar-icon text-[#FF0033]" aria-hidden />
                   <input
-                    type="url"
+                    type="search"
                     value={ytUrl}
                     onChange={e => setYtUrl(e.target.value)}
-                    placeholder="粘贴 YouTube 链接，如 youtube.com/watch?v=... 或 youtu.be/..."
-                    aria-label="YouTube 视频链接"
+                    placeholder="搜索视频、节目、嘉宾，也可粘贴链接"
+                    aria-label="搜索 YouTube 视频"
                   />
                 </label>
                 <button
@@ -378,18 +409,40 @@ export default function PodcastImportSheet({
                   className="pill-button is-wide mt-3"
                   disabled={loadingYt || !ytUrl.trim()}
                 >
-                  {loadingYt ? '正在解析视频与字幕…' : '解析 YouTube 视频'}
+                  {loadingYt ? '正在查找…' : '搜索或导入'}
                 </button>
               </form>
+
+              <button type="button" className="text-sm text-[var(--primary)] mt-3" onClick={async () => {
+                try {
+                  const value = await navigator.clipboard.readText()
+                  const url = value.match(/https?:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\/[^\s]+/i)?.[0]
+                  if (!url) { setYtError('剪贴板里没有 YouTube 链接，也可以直接搜索视频'); return }
+                  void runYoutubeFetch(url)
+                } catch { setYtError('暂时无法读取剪贴板，请在搜索框粘贴链接或输入关键词') }
+              }}>读取剪贴板链接</button>
 
               {ytError && <p className="pod-err mt-3">{ytError}</p>}
 
               {loadingYt && (
                 <div className="pod-loading">
                   <Loader2Icon className="w-5 h-5 animate-spin text-[var(--primary)]" />
-                  <span>正在提取视频信息与英中双语字幕…</span>
+                  <span>{isYoutubeUrl(ytUrl) ? '正在获取视频信息与字幕…' : '正在搜索 YouTube 视频…'}</span>
                 </div>
               )}
+
+              {!loadingYt && ytResults.length > 0 && <div className="mt-4 flex flex-col gap-3">
+                {ytResults.map(video => <div key={video.videoId} className="flex gap-3 items-center">
+                  <img src={video.cover} alt="" className="w-24 aspect-video object-cover rounded-xl" loading="lazy" referrerPolicy="no-referrer" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold line-clamp-2">{video.title}</p>
+                    <p className="text-xs text-[var(--color-sub)] mt-1">{video.author} · {fmtDuration(video.duration)}</p>
+                  </div>
+                  <button className="pill-button is-small shrink-0" disabled={ytImportId !== null} onClick={() => void importYoutubeSearchResult(video)} aria-label={`导入 ${video.title}`}>
+                    {ytImportId === video.videoId ? <Loader2Icon className="w-4 h-4 animate-spin" /> : '导入'}
+                  </button>
+                </div>)}
+              </div>}
 
               {ytPreview && !loadingYt && (
                 <div className="pod-yt-preview">
@@ -405,8 +458,8 @@ export default function PodcastImportSheet({
                     {ytPreview.duration > 0 && ` · ${fmtDuration(ytPreview.duration)}`}
                     {' · '}
                     {ytPreview.hasCaptions
-                      ? `已自动提取 ${ytPreview.sentences.length} 句双语字幕`
-                      : '该视频无原生字幕（导入后可直接播放并点词学习）'}
+                      ? `已提取 ${ytPreview.sentences.length} 句${ytPreview.sentences.every(s => s.zh) ? '双语' : '英文'}字幕`
+                      : '暂未获取到字幕，导入后可重试获取'}
                   </p>
                   <button
                     type="button"
@@ -420,7 +473,7 @@ export default function PodcastImportSheet({
                 </div>
               )}
 
-              {!ytPreview && !loadingYt && (
+              {!ytPreview && !loadingYt && !ytResults.length && (
                 <div className="pod-quick-picks">
                   <p className="text-xs text-[var(--color-sub)] mb-2">精选英语演讲一键体验</p>
                   <div className="flex flex-col gap-2">

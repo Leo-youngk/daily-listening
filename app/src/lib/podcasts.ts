@@ -101,6 +101,17 @@ export async function fetchPodcastFeed(url: string, signal?: AbortSignal): Promi
   return res.json() as Promise<PodcastFeedResult>
 }
 
+export type { YoutubeSearchResult } from '../../functions/_lib/youtube-search'
+export async function searchYoutubeVideos(query: string, signal?: AbortSignal) {
+  const response = await fetch(`/api/youtube/search?q=${encodeURIComponent(query.trim())}`, { signal })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({})) as { error?: string }
+    throw new Error(data.error || 'YouTube 搜索失败，请重试')
+  }
+  const data = await response.json() as { results?: import('../../functions/_lib/youtube-search').YoutubeSearchResult[] }
+  return data.results ?? []
+}
+
 export async function fetchYoutubeVideo(url: string, signal?: AbortSignal): Promise<YoutubeImportResult> {
   const res = await fetch(`/api/youtube/import?url=${encodeURIComponent(url.trim())}`, { signal })
   if (!res.ok) {
@@ -188,7 +199,10 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
     audioUrl: video.audioUrl || '',
     youtubeId: video.videoId,
     feedUrl: video.sourceUrl,
-    sentences: video.sentences.length ? video.sentences : (existing?.sentences ?? []),
+    sentences: video.sentences.length ? video.sentences.map(sentence => ({
+      ...sentence,
+      zh: sentence.zh || existing?.sentences.find(old => old.start === sentence.start && old.en === sentence.en)?.zh || '',
+    })) : (existing?.sentences ?? []),
     keywords: existing?.keywords ?? [],
     transcriptPartial: video.sentences.length ? undefined : existing?.transcriptPartial,
     addedAt: existing?.addedAt ?? now,
@@ -197,6 +211,15 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
   await db.customEpisodes.put(record)
   notifyCustomEpisodes()
   return record
+}
+
+/** Refresh captions on an already imported YouTube entry without routing it to audio ASR. */
+export async function refreshYoutubeEpisodeCaptions(slug: string): Promise<CustomEpisodeRecord> {
+  const existing = await getCustomEpisode(slug)
+  if (!existing?.youtubeId) throw new Error('未找到 YouTube 视频记录')
+  const video = await fetchYoutubeVideo(`https://www.youtube.com/watch?v=${existing.youtubeId}`)
+  if (!video.sentences.length) throw new Error('暂时未能获取此视频的字幕，请稍后重试')
+  return importYoutubeEpisode(video)
 }
 
 export async function importRemoteEpisode(input: {

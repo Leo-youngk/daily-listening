@@ -1,0 +1,24 @@
+# YouTube 导入与字幕修复
+
+## 开源实现参考
+
+- [NewPipeExtractor / YoutubeSearchExtractor](https://github.com/TeamNewPipe/NewPipeExtractor/blob/dev/extractor/src/main/java/org/schabi/newpipe/extractor/services/youtube/extractors/YoutubeSearchExtractor.java)：分别处理搜索查询、内容类型和视频结果收集。我们的搜索保留视频 ID、标题、频道、时长，排除频道、广告和直播，直接进入现有导入流程。采用原站结构化 JSON 提取，未复制 Java 实现。
+- [Invidious / Search API](https://github.com/iv-org/invidious/blob/master/src/invidious/routes/api/v1/search.cr)：搜索元数据与视频转录分开。我们的搜索不运行语音识别或翻译，不需要用户配置搜索 API Key。
+- [Invidious / Transcript](https://github.com/iv-org/invidious/blob/master/src/invidious/videos/transcript.cr)：原生 transcript 的起止时间与字幕下载是两条不同链路，不能把 timedtext 空响应当作不存在字幕。实际测试发现当前视频的 `get_transcript` HTTP 请求也可能返回 400，因此保留轻量请求，并以原站转录面板作为云端浏览器兜底。
+- [yt-dlp PO Token Guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide)：Cloudflare IP 的播放器请求可能被拦截，WEB timedtext 也可能 200 空响应。有字幕轨道不等于成功拿到了字幕。
+
+## 最终流程
+
+YouTube 页内搜索关键词 → 显示视频/频道/时长 → 点击导入 → 获取已有字幕 → 本机保存英文时间轴 → 必要时用内置 Ling 补译中文。
+
+直接链接继续支持，另加显式「读取剪贴板链接」，只在点击时读取。
+
+获取字幕先试轻量接口，失败后由 Pages 的 BROWSER binding 打开原站转录面板。不下载整集音频，不把没有音频地址的 YouTube 项目发给 Whisper。浏览器并发/速率/每日时间有平台额度限制，失败时允许重试。
+
+旧的空结果缓存键已更新，空字幕不缓存。旧导入记录可在播放页点击「重新获取视频字幕」，不必删掉重导。重新导入相同原文会保留已经生成的中文。
+
+## 验证视频
+
+https://youtu.be/-d1dvrj_fMk
+
+云端真实测试得到 411 条字幕，覆盖 0–3262 秒；视频搜索中能按 Jay Shetty / Vishen Lakhiani 找到此视频。末尾元数据需剔除，不作为字幕保存。测试还覆盖 URL 开头的减号、分享参数、字幕解析、旧记录刷新和已有中文保留。

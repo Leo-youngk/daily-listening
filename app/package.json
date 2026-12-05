@@ -15,6 +15,7 @@
     "pretest": "python ../scripts/build_lexicon.py"
   },
   "dependencies": {
+    "@cloudflare/puppeteer": "^2.0.1",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-virtual": "^3.14.13",
     "class-variance-authority": "^0.7.1",

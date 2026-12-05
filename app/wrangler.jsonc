@@ -6,6 +6,7 @@
   "pages_build_output_dir": "./dist",
   // Cloudflare Workers AI 原生绑定：免外部 Key 即可驱动点词判义、难句拆解、章节提词与播客转写
   // （如果在 Cloudflare Pages Secrets 中额外配置了 GEMINI_API_KEY，会自动优先使用 Gemini）
+  "browser": { "binding": "BROWSER" },
   "ai": {
     "binding": "AI"
   },
