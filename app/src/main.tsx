@@ -4,6 +4,7 @@ import './index.css'
 import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
 import { initOffline, isPersistentCacheName, OFFLINE_CACHE_NAME } from './lib/offline'
+import { GENERAL_DICT_CACHE_NAME } from './lib/dict'
 import { CLIP_CACHE_NAME } from './lib/clips'
 import { PlayerProvider } from './store/PlayerContext'
 import { initTheme, initViewport } from './lib/appearance'
@@ -18,6 +19,7 @@ initUIPerformance()
 const RUNTIME_CACHES = new Set([
   'data-cache-v5',
   'dict-ecdict-1-0-28-r3',
+  GENERAL_DICT_CACHE_NAME,
   'cover-cache-v3',
   'vocab-cache-v2',
   // 背词原声：复习前预取的切句音频

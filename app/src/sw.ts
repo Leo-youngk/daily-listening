@@ -6,6 +6,7 @@ import { CacheFirst, NetworkFirst, StaleWhileRevalidate } from 'workbox-strategi
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { createPartialResponse } from 'workbox-range-requests'
+import { GENERAL_DICT_CACHE_NAME } from './lib/dict'
 import { cachedAudioResponse, LEGACY_AUDIO_CACHE } from './lib/audio-cache'
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<{ url: string; revision: string | null }> }
@@ -50,7 +51,7 @@ registerRoute(/\/covers\/.*\.(jpg|jpeg|webp)$/, new CacheFirst({
 
 registerRoute(({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/lexicon/'),
   new CacheFirst({
-    cacheName: 'general-dict-ecdict-39cfb96',
+    cacheName: GENERAL_DICT_CACHE_NAME,
     plugins: [new CacheableResponsePlugin({ statuses: [200] }), new ExpirationPlugin({ maxEntries: 160, maxAgeSeconds: 60 * 60 * 24 * 180 })],
   }),
 )

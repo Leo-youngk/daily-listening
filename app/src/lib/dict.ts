@@ -25,6 +25,7 @@ const CONTEXT_CACHE_TTL = 1000 * 60 * 60 * 24 * 30
 
 const shardPromises = new Map<string, Promise<DictShard | null>>()
 export const GENERAL_DICT_VERSION = 'ecdict-39cfb96'
+export const GENERAL_DICT_CACHE_NAME = `general-dict-${GENERAL_DICT_VERSION}`
 const generalShards = new Map<string, Promise<DictShard | null>>()
 
 async function lookupGeneralWord(word: string): Promise<DictEntry | undefined> {
