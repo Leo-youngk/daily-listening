@@ -1,6 +1,6 @@
 /**
  * AI 客户端层：L1 内存 LRU + L2 IndexedDB（aiCache）双层持久化缓存 + SSE 低延迟流式解析。
- * 所有 Gemini API 请求均经由同源 Express 服务端转发。
+ * 所有模型请求均经由同源服务端转发，客户端不接触服务端密钥。
  */
 import { MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './podcast-audio'
 import { db } from './db'
@@ -198,6 +198,32 @@ export async function extractChapterVocab(
   const items = data.items ?? []
   if (items.length) await putCached(cacheKey, items)
   return items
+}
+
+/** Reuse imported English captions and translate only rows missing Chinese. */
+export async function translatePodcastTranscript(
+  req: { sentences: Sentence[]; keywords: Keyword[]; title: string; partialClip?: boolean },
+  signal?: AbortSignal,
+): Promise<{ sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }> {
+  const pending = req.sentences.filter(sentence => !sentence.zh?.trim())
+  if (!pending.length) return req
+  const response = await fetch('/api/ai/translate-podcast', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: req.title, sentences: pending.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
+    signal,
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: string }
+    throw new Error(error.error || '字幕翻译暂时未完成，请稍后重试')
+  }
+  const data = await response.json() as { sentences?: Sentence[]; keywords?: Keyword[] }
+  const translations = new Map((data.sentences ?? []).map(sentence => [sentence.i, sentence.zh]))
+  if (pending.some(sentence => !translations.get(sentence.i)?.trim())) throw new Error('字幕翻译不完整，请重试')
+  return {
+    sentences: req.sentences.map(sentence => sentence.zh?.trim() ? sentence : { ...sentence, zh: translations.get(sentence.i)! }),
+    keywords: req.keywords.length ? req.keywords : data.keywords ?? [],
+    partialClip: req.partialClip,
+  }
 }
 
 /** 外部播客音频 AI 自动转写与双语对齐 */

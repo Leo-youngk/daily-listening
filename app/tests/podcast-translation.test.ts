@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateLingTranslation, LING_MODEL } from '../functions/_lib/ling'
 import { translatePodcastSentences } from '../functions/_lib/podcast-translation'
 import { onRequestPost as transcribe } from '../functions/api/ai/transcribe-podcast'
+import { onRequestPost as translate } from '../functions/api/ai/translate-podcast'
 
 const line = (i: number) => ({ i, start: i * 2, end: i * 2 + 2, en: `Sentence number ${i}.` })
 const reply = (translations: Array<{ i: number; zh: string }>) => Response.json({
@@ -12,6 +13,35 @@ const reply = (translations: Array<{ i: number; zh: string }>) => Response.json(
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('built-in Ling podcast translation', () => {
+  it('translates imported captions without an audio URL or ASR binding', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(reply([{ i: 8, zh: '保留原来的时间轴。' }]))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await translate({
+      request: new Request('https://app.test/api/ai/translate-podcast', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sentences: [line(8)] }),
+      }),
+      env: { LING_API_KEY: 'test-secret', ASSETS: { fetch } }, waitUntil: () => {},
+    })
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({ sentences: [{ ...line(8), zh: '保留原来的时间轴。' }] })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects duplicate caption IDs before calling the provider', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await translate({
+      request: new Request('https://app.test/api/ai/translate-podcast', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sentences: [line(0), line(0)] }),
+      }),
+      env: { LING_API_KEY: 'test-secret', ASSETS: { fetch } }, waitUntil: () => {},
+    })
+    expect(result.status).toBe(400)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('uses the preset model, server-only auth and disables reasoning', async () => {
     const fetchMock = vi.fn().mockResolvedValue(reply([{ i: 0, zh: '第一句。' }]))
     vi.stubGlobal('fetch', fetchMock)

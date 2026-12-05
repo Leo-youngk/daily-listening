@@ -34,7 +34,7 @@ import type { BookWord } from '../lib/wordbook'
 import { showName } from '../lib/types'
 import SentenceAiSheet from '../components/SentenceAiSheet'
 import type { SentenceTarget } from '../components/SentenceAiSheet'
-import { transcribePodcastEpisode } from '../lib/ai'
+import { transcribePodcastEpisode, translatePodcastTranscript } from '../lib/ai'
 import { getCustomEpisode, saveCustomEpisodeTranscript } from '../lib/podcasts'
 import YouTubeEmbed from '../components/YouTubeEmbed'
 
@@ -677,7 +677,9 @@ export default function Player({ slug }: { slug: string }) {
     try {
       const ep = await getCustomEpisode(slug)
       if (!ep) throw new Error('未找到导入播客记录')
-      const result = await transcribePodcastEpisode({
+      const result = ep.sentences.length ? await translatePodcastTranscript({
+        sentences: ep.sentences, keywords: ep.keywords, title: ep.title, partialClip: ep.transcriptPartial,
+      }) : await transcribePodcastEpisode({
         audioUrl: ep.audioUrl || undefined,
         audioBlob: ep.localAudioBlob,
         mimeType: ep.localAudioMime,
@@ -692,6 +694,19 @@ export default function Player({ slug }: { slug: string }) {
       setTranscribing(false)
     }
   }, [slug, transcribing, p])
+
+  const translationCard = talk?.isCustom && sentences.some(sentence => !sentence.zh?.trim()) ? (
+    <div className="player-ai-sub-card">
+      <div className="player-ai-sub-copy">
+        <strong>英文字幕已就绪</strong>
+        <p>直接补充中文翻译，保留现有字幕和时间轴。</p>
+      </div>
+      <button type="button" className="pill-button is-small" onClick={() => void handleGenerateSubtitles()} disabled={transcribing}>
+        {transcribing ? <><Loader2Icon className="spin" /> 正在翻译…</> : <><SparklesIcon /> 生成中文翻译</>}
+      </button>
+      {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
+    </div>
+  ) : null
 
   const cycleRate = () => {
     const next = QUICK_RATES[(QUICK_RATES.indexOf(settings.rate) + 1) % QUICK_RATES.length] ?? 1
@@ -844,6 +859,7 @@ export default function Player({ slug }: { slug: string }) {
         ) : (
           <div className="now-line skeleton" aria-hidden />
         )}
+        {translationCard}
         {status}
         {finished && (
           <button className="player-finish-inline" onClick={() => setShowWords(true)}>听完了 · 清点本集生词</button>
@@ -886,6 +902,7 @@ export default function Player({ slug }: { slug: string }) {
             {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
           </div>
         )}
+        {view === 'text' && translationCard}
         {view === 'text' && talk && sentences.length > 0 && <SubtitleList
           key={talk.slug}
           ref={transcriptRef}

@@ -13,7 +13,7 @@ import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { searchPodcastDirectory } from './app/src/lib/podcast-directory.ts'
 import { extractYoutubeVideoId, fetchYoutubeEpisode } from './app/functions/_lib/youtube.ts'
-import { translatePodcastSentences } from './app/functions/_lib/podcast-translation.ts'
+import { parsePodcastTranslationInput, translatePodcastSentences } from './app/functions/_lib/podcast-translation.ts'
 import { audioMimeType, base64AudioPayload, base64AudioTooLarge, MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './app/src/lib/podcast-audio.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -727,6 +727,19 @@ app.post('/api/ai/extract-vocab', async (req: Request, res: Response) => {
 /**
  * 4. 外部播客自动转写与双语时间轴字幕生成（本地 Gemini ASR + 内置 Ling 翻译）
  */
+app.post('/api/ai/translate-podcast', async (req: Request, res: Response) => {
+  let input: ReturnType<typeof parsePodcastTranslationInput>
+  try { input = parsePodcastTranslationInput(req.body) } catch {
+    res.status(400).json({ error: '请提供有效的英文字幕与时间轴' })
+    return
+  }
+  try {
+    res.json(await translatePodcastSentences({ LING_API_KEY: process.env.LING_API_KEY }, input.sentences, { title: input.title }))
+  } catch {
+    res.status(502).json({ error: '字幕翻译暂时未完成，请稍后重试' })
+  }
+})
+
 app.post('/api/ai/transcribe-podcast', async (req: Request, res: Response) => {
   try {
     if (!ai) {

@@ -6,6 +6,7 @@
 - `/api/ai/explain-sentence` — 长难句流式语法拆解与意译
 - `/api/ai/extract-vocab` — 英文书章节高价值词汇提取
 - `/api/ai/transcribe-podcast` — 外部播客双语字幕与时间轴生成（默认 Workers AI Whisper 识别 + Ling-3.1-flash 中文翻译）
+- `/api/ai/translate-podcast` — 已有英文字幕直接补译中文，复用原有时间轴，仅发送缺失中文的句子
 - `/api/podcasts/search` — 站内播客直搜（Apple Podcasts 目录 + 30 分钟边缘缓存）
 - `/api/podcasts/feed` — Apple Podcasts / RSS / Atom / 直链解析（15 分钟边缘缓存）
 - `/api/podcasts/audio-proxy` — CORS-Safe + Range 206 流式音频代理

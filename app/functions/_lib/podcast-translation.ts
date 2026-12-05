@@ -19,6 +19,27 @@ const MAX_BATCH_CHARS = 6000
 const CACHE_SECONDS = 7 * 24 * 60 * 60
 const TRANSLATION_ERROR = '字幕翻译暂时未完成，请稍后重试'
 
+export function parsePodcastTranslationInput(value: unknown): { title: string; sentences: TranscriptLine[] } {
+  const body = value as { title?: unknown; sentences?: unknown } | null
+  if (!Array.isArray(body?.sentences) || !body.sentences.length || body.sentences.length > 2000) {
+    throw new Error('Invalid transcript')
+  }
+  let chars = 0
+  const ids = new Set<number>()
+  const sentences = body.sentences.map((value: unknown) => {
+    const row = value as Partial<TranscriptLine> | null
+    if (!row || !Number.isInteger(row.i) || row.i! < 0 || ids.has(row.i!)
+      || typeof row.en !== 'string' || !row.en.trim() || row.en.length > 12_000
+      || !Number.isFinite(row.start) || row.start! < 0
+      || !Number.isFinite(row.end) || row.end! < row.start!) throw new Error('Invalid transcript')
+    ids.add(row.i!)
+    chars += row.en.length
+    if (chars > 240_000) throw new Error('Transcript too large')
+    return { i: row.i!, start: row.start!, end: row.end!, en: row.en.trim() }
+  })
+  return { title: typeof body.title === 'string' ? body.title.slice(0, 140) : '', sentences }
+}
+
 function validChinese(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && /\p{Script=Han}/u.test(value)
 }
