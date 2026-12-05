@@ -735,7 +735,7 @@ app.post('/api/ai/translate-podcast', async (req: Request, res: Response) => {
     return
   }
   try {
-    res.json(await translatePodcastSentences({ LING_API_KEY: process.env.LING_API_KEY }, input.sentences, { title: input.title }))
+    res.json(await translatePodcastSentences({ LING_API_KEY: process.env.LING_API_KEY }, input.sentences, { title: input.title, includeKeywords: input.includeKeywords }))
   } catch {
     res.status(502).json({ error: '字幕翻译暂时未完成，请稍后重试' })
   }

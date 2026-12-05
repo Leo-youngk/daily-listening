@@ -160,3 +160,9 @@ it('rejects oversized direct translation requests before spending model quota', 
  expect(result.status).toBe(413)
  expect(fetchMock).not.toHaveBeenCalled()
 })
+
+it('accepts compact translation maps while preserving nonzero sentence IDs', async () => {
+ vi.stubGlobal('fetch',vi.fn(async()=>Response.json({choices:[{message:{content:'{"translations":{"13":"第二句。","12":"第一句。","99":"忽略这句。"}}'}}]})))
+ const result=await translatePodcastSentences({LING_API_KEY:'test-secret'},[line(12),line(13)])
+ expect(result.sentences.map(s=>({i:s.i,zh:s.zh}))).toEqual([{i:12,zh:'第一句。'},{i:13,zh:'第二句。'}])
+})

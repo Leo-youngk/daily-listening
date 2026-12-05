@@ -14,7 +14,7 @@ export async function generateLingTranslation(
     const response = await fetch(LING_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.LING_API_KEY}` },
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(75_000),
       body: JSON.stringify({
         model: LING_MODEL,
         messages: [
@@ -24,7 +24,7 @@ export async function generateLingTranslation(
         thinking: { type: 'disabled' },
         stream: false,
         temperature: 0.1,
-        max_tokens: 8192,
+        max_tokens: Math.min(4096, Math.max(1024, Math.ceil(userPrompt.length * 0.65) + 512)),
         response_format: { type: 'json_object' },
       }),
     })

@@ -235,7 +235,7 @@ export async function translatePodcastTranscript(
       if (!data) {
         const response = await fetch('/api/ai/translate-podcast', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: req.title, sentences: group.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
+          body: JSON.stringify({ title: req.title, includeKeywords: index === 0, sentences: group.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
           signal,
         })
         if (!response.ok) {

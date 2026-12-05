@@ -19,7 +19,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   }
   try {
     return jsonResp(await translatePodcastSentences(context.env, input.sentences, {
-      title: input.title, waitUntil: promise => context.waitUntil(promise),
+      title: input.title, includeKeywords: input.includeKeywords, waitUntil: promise => context.waitUntil(promise),
     }))
   } catch {
     return jsonResp({ error: '字幕翻译暂时未完成，请稍后重试' }, 502)
