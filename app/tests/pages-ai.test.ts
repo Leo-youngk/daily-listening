@@ -44,6 +44,20 @@ describe('Cloudflare Pages AI', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('normalizes a tokenized phrasal verb returned by Workers AI', async () => {
+    const run = vi.fn().mockResolvedValue({ response: {
+      term: ['play', 'out'], lemma: 'play out', contextMeaning: '事态如何发展', partOfSpeech: 'phrasal verb',
+    } })
+    const result = await lookup(makeContext({
+      sentence: 'We have no idea how this will play out over the next decade.', word: 'play', wordIndex: 7,
+    }, {
+      AI: { run },
+      ASSETS: { fetch: async () => Response.json({ entries: { 'play out': { lemma: 'play out', senses: [] } } }) },
+    }))
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(await result.json()).toMatchObject({ term: 'play out', contextMeaning: '事态如何发展', source: 'ai' })
+  })
+
   it('tries the second lookup model when the first response does not contain a meaning', async () => {
     const run = vi.fn()
       .mockResolvedValueOnce({ response: { term: 'play out' } })

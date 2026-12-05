@@ -37,12 +37,9 @@
 
 ---
 
-## 方式二：GitHub Actions / Cloudflare Dashboard 自动部署
+## 方式二：GitHub Actions 自动部署
 
-1. 在 Cloudflare Dashboard → **Workers & Pages** → **Create** → **Pages** → 关联你的 Git 仓库：
-   - **Root directory**：仓库根目录
-   - **Build command**：`npm run build && python3 scripts/sync_dist.py`
-   - **Build output directory**：`app/dist`
+1. 使用 Cloudflare Pages 的 Direct Upload 项目 `daily-listening`。仓库的 GitHub Actions 从根目录安装依赖，并在 `app/` 下发布静态产物和 Functions。
 
 2. 在 Pages 项目 **Settings → Bindings** 中确认绑定（使用 `wrangler.jsonc` 部署时会自动同步）：
    - **Workers AI**：变量名 `AI`

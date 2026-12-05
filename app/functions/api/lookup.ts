@@ -33,7 +33,7 @@ const SYSTEM_PROMPT = [
   '5. contextMeaning 是该词在本句中的中文释义，简短，可用分号分隔近义表达；不要翻译整句。',
   '6. explanation 用一句中文说明它在本句里为什么是这个意思。',
   '7. 词典候选可能缺少现代义项，仍应按照英文上下文给出正确的本句义。',
-  '只输出包含 term、lemma、partOfSpeech、contextMeaning、explanation 五个字符串的 JSON 对象。',
+  '只输出一个 JSON 对象，例如 {"term":"turn out","lemma":"turn out","partOfSpeech":"phrasal verb","contextMeaning":"结果是","explanation":"这里说的是事情的结果"}。',
 ].join('\n')
 
 async function loadShards(env: CfEnv, origin: string, keys: Set<string>): Promise<Map<string, DictEntry>> {
@@ -97,11 +97,16 @@ function dictionaryFallback(word: string, known: string[], entries: Map<string, 
 
 function parseModelOutput(raw: unknown, allowed: Set<string>) {
   const result = raw as { response?: unknown; choices?: { message?: { content?: string } }[] }
-  for (const output of [result?.response, result?.choices?.[0]?.message?.content]) {
-    const payload = typeof output === 'string' ? extractJsonFromText<Record<string, unknown>>(output) : output
+  for (const output of [result?.response, result?.choices?.[0]?.message?.content, raw]) {
+    const payload = typeof output === 'string'
+      ? extractJsonFromText<Record<string, unknown>>(output.slice(Math.max(0, output.indexOf('{'))))
+      : output
     if (!payload || typeof payload !== 'object') continue
     const data = payload as Record<string, unknown>
-    const term = normalizeTerm(typeof data.term === 'string' ? data.term.trim() : '')
+    const termText = Array.isArray(data.term) && data.term.every(part => typeof part === 'string')
+      ? data.term.join(' ')
+      : data.term
+    const term = normalizeTerm(typeof termText === 'string' ? termText.trim().replace(/\s+/g, ' ') : '')
     const contextMeaning = typeof data.contextMeaning === 'string' ? data.contextMeaning.trim() : ''
     if (!allowed.has(term) || !contextMeaning) continue
     return {
@@ -156,10 +161,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     body.sentenceZh ? `参考中文字幕：${body.sentenceZh}` : '',
     `被点击的词：${word}（句中第 ${wordIndex} 个词，从 0 开始计数）`,
     '候选 term（只能从中选一个）：',
-    ...known.map(c => {
-      const senses = entries.get(c)?.senses.slice(0, 4).map(s => `${s.pos}${s.zh}`).join(' / ')
-      return `- ${c}${senses ? `：${senses}` : ''}`
-    }),
+    JSON.stringify(known),
   ].filter(Boolean).join('\n')
 
   const allowed = new Set(known)
@@ -178,11 +180,10 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
           messages,
           max_tokens: 400,
           temperature: 0.1,
-          ...(model === CF_TEXT_MODEL ? { response_format: { type: 'json_object' } } : {}),
         })
         parsed = parseModelOutput(raw, allowed)
         if (parsed) break
-        console.warn('lookup model returned an invalid response', { model })
+        console.warn('lookup model returned an invalid response', { model, outputType: typeof raw })
       } catch {
         console.warn('lookup model could not complete', { model })
       }
