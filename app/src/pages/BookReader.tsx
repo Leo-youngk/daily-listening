@@ -1,14 +1,14 @@
+import { ContextMenu } from 'radix-ui'
+import ActionMenu, { MenuItem, MenuLabel } from '../components/ActionMenu'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   BookmarkIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ListIcon,
   MinusIcon,
   PlusIcon,
   SparklesIcon,
-  TypeIcon,
 } from 'lucide-react'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { getBook, loadBookToc, loadChapter, prefetchChapter, updateBookProgress } from '../lib/books'
@@ -52,6 +52,7 @@ const ReaderParagraph = memo(function ReaderParagraph({
   onExplainSentence: (sentence: string, paragraph: string, paragraphIndex: number) => void
 }) {
   const sentences = useMemo(() => splitSentences(paragraph), [paragraph])
+  const coarsePointer = useMemo(() => window.matchMedia('(pointer: coarse)').matches, [])
 
   return (
     <p className="reader-paragraph" lang="en">
@@ -92,22 +93,20 @@ const ReaderParagraph = memo(function ReaderParagraph({
         }
 
         return (
-          <span key={sIdx} className={`reader-sentence ${isNoted ? 'is-noted' : ''}`}>
+          <ContextMenu.Root key={sIdx}>
+          <ContextMenu.Trigger asChild disabled={coarsePointer}>
+          <span tabIndex={0} role="group" aria-keyshortcuts="Enter" aria-description="按回车解析此句" className={`reader-sentence ${isNoted ? 'is-noted' : ''}`} onKeyDown={e => {
+            if (e.key === 'Enter') { e.preventDefault(); onExplainSentence(sentence, paragraph, paragraphIndex) }
+          }}>
+
             {nodes}
-            <button
-              type="button"
-              className="reader-sent-ai"
-              aria-label="AI 拆解此句"
-              title="AI 拆解此句语法与意译"
-              onClick={e => {
-                e.stopPropagation()
-                onExplainSentence(sentence, paragraph, paragraphIndex)
-              }}
-            >
-              析
-            </button>
             {sIdx < sentences.length - 1 ? ' ' : ''}
-          </span>
+          </span></ContextMenu.Trigger>
+          <ContextMenu.Portal><ContextMenu.Content className="app-menu">
+            <ContextMenu.Item className="app-menu-item" onSelect={() => onExplainSentence(sentence, paragraph, paragraphIndex)}>解析这句</ContextMenu.Item>
+            <ContextMenu.Item className="app-menu-item" onSelect={() => { void navigator.clipboard.writeText(window.getSelection()?.toString() || sentence) }}>复制</ContextMenu.Item>
+          </ContextMenu.Content></ContextMenu.Portal>
+          </ContextMenu.Root>
         )
       })}
     </p>
@@ -128,7 +127,7 @@ const READER_FONTS: { key: ReaderFont; label: string }[] = [
 /**
  * Apple Books / Foliate 极简杂志风沉浸式阅读器：
  * - 单击任意单词：秒开词典（离线 ECDICT + Gemini 本句语境判义 + 加入 FSRS 复习）
- * - 点击句尾「析」或拖选任意段落/长句：流式 AI 长难句语法拆解、意译与一键高亮收藏
+ * - 长按句子或选中任意段落/长句：流式 AI 长难句语法拆解、意译与一键高亮收藏
  * - 顶栏一键「AI 提词」：自动过滤已掌握词，批量导入本章高价值词汇
  */
 export default function BookReader({ bookId }: { bookId: string }) {
@@ -372,43 +371,20 @@ export default function BookReader({ bookId }: { bookId: string }) {
           <ChevronLeftIcon className="w-5 h-5" />
         </button>
 
-        <div className="reader-topbar-title">
+        <button className="reader-topbar-title" type="button" aria-label="目录" onClick={() => setTocOpen(true)}>
           <span className="truncate" lang="en">{book?.title ?? '阅读'}</span>
           {book && (
             <small className="tabular-nums">
               第 {chapterIndex + 1} / {book.chapterCount} 章
             </small>
           )}
-        </div>
+        </button>
 
-        <div className="reader-topbar-actions">
-          <button
-            type="button"
-            className="reader-action-btn"
-            disabled={!chapter}
-            onClick={() => setVocabOpen(true)}
-            title="AI 提取本章高价值词汇"
-          >
-            <SparklesIcon className="w-4 h-4" />
-            <span>提词</span>
-          </button>
-          <button
-            type="button"
-            className="reader-icon-btn"
-            aria-label="目录"
-            onClick={() => setTocOpen(true)}
-          >
-            <ListIcon className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            className="reader-icon-btn"
-            aria-label="排版设置"
-            onClick={() => setTypoOpen(true)}
-          >
-            <TypeIcon className="w-5 h-5" />
-          </button>
-        </div>
+        <ActionMenu label="阅读选项">
+          <MenuItem className="app-menu-item" disabled={!chapter} onSelect={() => setVocabOpen(true)}>提取本章词汇</MenuItem>
+          <MenuItem className="app-menu-item" onSelect={() => setTypoOpen(true)}>排版设置</MenuItem>
+          <MenuLabel className="quiet-menu-label">选中文字可解析</MenuLabel>
+        </ActionMenu>
       </header>
 
       {/* 杂志级正文阅读区 */}
@@ -452,9 +428,6 @@ export default function BookReader({ bookId }: { bookId: string }) {
                 <h1 className="reader-chapter-title" lang="en">{chapter.title}</h1>
               </header>
 
-              <div className="reader-tip">
-                点词秒查本句义 · 点句尾「析」或拖选长句启动 AI 语法拆解与收藏
-              </div>
 
               <div className="reader-prose">
                 {chapter.paragraphs.map((para, pIdx) => (

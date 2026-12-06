@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  CheckIcon,
   ChevronLeftIcon,
   HeadphonesIcon,
   Link2Icon,
   Loader2Icon,
   PlayIcon,
   SearchIcon,
-  UploadIcon,
   VideoIcon,
 } from 'lucide-react'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import Segmented from './Segmented'
+import ActionMenu, { MenuItem, MenuLabel, MenuCheckbox, MenuSeparator } from './ActionMenu'
 import {
   fetchPodcastFeed,
   fetchYoutubeVideo,
@@ -26,12 +25,10 @@ import type { PodcastFeedEpisode, PodcastFeedResult, PodcastSearchResult, Youtub
 import { fmtDuration } from '../lib/format'
 import { navigate } from '../hooks/useHashRoute'
 
-type Mode = 'search' | 'youtube' | 'link' | 'local'
+type Mode = 'search' | 'youtube' | 'link'
 const MODES: [Mode, string][] = [
   ['search', '播客搜索'],
   ['youtube', 'YouTube'],
-  ['link', 'RSS链接'],
-  ['local', '本地音频'],
 ]
 
 const QUICK_PICKS = [
@@ -107,6 +104,8 @@ export default function PodcastImportSheet({
   const [ytImportId, setYtImportId] = useState<string | null>(null)
   const ytRequest = useRef<AbortController | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
+  const [playOnImport, setPlayOnImport] = useState(true)
+  const [importNote, setImportNote] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const searchRequest = useRef<AbortController | null>(null)
   const feedRequest = useRef<AbortController | null>(null)
@@ -115,7 +114,14 @@ export default function PodcastImportSheet({
     searchRequest.current?.abort()
     feedRequest.current?.abort()
     ytRequest.current?.abort()
-  }, [open, mode])
+  }, [open])
+
+  const changeMode = (next: Mode) => {
+    searchRequest.current?.abort(); feedRequest.current?.abort(); ytRequest.current?.abort()
+    setMode(next); setSearching(false); setLoadingFeed(false); setLoadingYt(false)
+    setFeedError(null); setLocalError(null); setYtError(null); setImportNote('')
+    setActiveFeed(null)
+  }
 
   const changeQuery = (value: string) => {
     searchRequest.current?.abort()
@@ -131,6 +137,7 @@ export default function PodcastImportSheet({
   const runSearch = async (term: string) => {
     const clean = term.trim()
     if (!clean) return
+    if (/^https?:\/\//i.test(clean)) { setQuery(clean); await openShowFeed(clean); return }
     searchRequest.current?.abort()
     feedRequest.current?.abort()
     const controller = new AbortController()
@@ -175,7 +182,7 @@ export default function PodcastImportSheet({
         return
       }
       const data = await fetchYoutubeVideo(clean, controller.signal)
-      setYtPreview(data)
+      if (!controller.signal.aborted) setYtPreview(data)
     } catch (err) {
       if (!controller.signal.aborted) setYtError(err instanceof Error ? err.message : 'YouTube 搜索或解析失败，请重试')
     } finally {
@@ -190,8 +197,9 @@ export default function PodcastImportSheet({
     try {
       const video = await fetchYoutubeVideo(result.url)
       const saved = await importYoutubeEpisode(video)
-      onClose()
-      navigate(`/talk/${encodeURIComponent(saved.slug)}`)
+      setImportedIds(prev => new Set(prev).add(video.videoId))
+      if (playOnImport) { onClose(); navigate(`/talk/${encodeURIComponent(saved.slug)}`) }
+      else setImportNote(`已导入 ${saved.title}`)
     } catch (error) {
       setYtError(error instanceof Error ? error.message : '导入失败，请重试')
     } finally { setYtImportId(null) }
@@ -202,6 +210,7 @@ export default function PodcastImportSheet({
     setImportingYt(true)
     try {
       const saved = await importYoutubeEpisode(ytPreview)
+      if (!openPlayer) setImportNote(`已导入 ${saved.title}`)
       if (openPlayer) {
         onClose()
         navigate(`/talk/${encodeURIComponent(saved.slug)}`)
@@ -218,7 +227,7 @@ export default function PodcastImportSheet({
     if (!clean) return
     // 自动识别粘贴到 RSS 栏里的 YouTube 链接
     if (isYoutubeUrl(clean)) {
-      setMode('youtube')
+      changeMode('youtube')
       void runYoutubeFetch(clean)
       return
     }
@@ -254,6 +263,7 @@ export default function PodcastImportSheet({
         description: ep.description,
       })
       setImportedIds(prev => new Set(prev).add(ep.id))
+      if (!openPlayer) setImportNote(`已导入 ${saved.title}`)
       if (openPlayer) {
         onClose()
         navigate(`/talk/${encodeURIComponent(saved.slug)}`)
@@ -270,8 +280,8 @@ export default function PodcastImportSheet({
     setLocalError(null)
     try {
       const saved = await importLocalAudioEpisode(files[0])
-      onClose()
-      navigate(`/talk/${encodeURIComponent(saved.slug)}`)
+      if (playOnImport) { onClose(); navigate(`/talk/${encodeURIComponent(saved.slug)}`) }
+      else setImportNote(`已导入 ${saved.title}`)
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : '本地音频导入失败')
     } finally {
@@ -283,28 +293,29 @@ export default function PodcastImportSheet({
     <Sheet open={open} onOpenChange={v => { if (!v) onClose() }}>
       <SheetContent side="bottom" className="app-sheet podcast-import-sheet">
         <div className="app-sheet-body no-scrollbar vertical-scroll">
-          <div className="pod-sheet-head">
-            <SheetTitle className="text-lg font-bold text-[var(--color-ink)]">导入播客与 YouTube</SheetTitle>
-            <p className="text-xs text-[var(--color-sub)] mt-0.5">
-              站内直搜全球播客、粘贴 YouTube 视频链接自动抓双语字幕，或导入任意 RSS / 本地音频
-            </p>
+          <div className="quiet-sheet-head">
+            <SheetTitle className="text-lg font-bold">添加节目</SheetTitle>
+            <ActionMenu label="添加方式与推荐">
+              <MenuItem className="app-menu-item" onSelect={() => { fileRef.current?.click() }}>导入本地音频</MenuItem>
+              <MenuItem className="app-menu-item" onSelect={() => changeMode('link')}>输入 RSS 或音频链接</MenuItem>
+              <MenuCheckbox className="app-menu-item" checked={playOnImport} onCheckedChange={setPlayOnImport}>导入后播放 <span>{playOnImport ? '✓' : ''}</span></MenuCheckbox>
+              <MenuSeparator className="quiet-menu-separator" />
+              <MenuLabel className="quiet-menu-label">推荐节目</MenuLabel>
+              {QUICK_PICKS.map(name => <MenuItem key={name} className="app-menu-item" onSelect={() => { changeMode('search'); void runSearch(name) }}>{name}</MenuItem>)}
+              {YOUTUBE_SAMPLES.map(sample => <MenuItem key={sample.url} className="app-menu-item quiet-menu-wrap" onSelect={() => { changeMode('youtube'); void runYoutubeFetch(sample.url) }}>{sample.label}</MenuItem>)}
+            </ActionMenu>
           </div>
+          <input ref={fileRef} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg" hidden onChange={e => { void onPickLocalAudio(e.target.files) }} />
+          {importNote && <p role="status" className="pod-import-note">{importNote}</p>}
+          {localError && <p role="alert" className="pod-err">{localError}</p>}
 
-          <Segmented
+          {mode === 'link' ? <button className="pod-back-btn" onClick={() => changeMode('search')}>返回搜索</button> : <Segmented
             className="is-wide my-3"
             value={mode}
             options={MODES}
             label="导入方式"
-            onChange={next => {
-              setMode(next)
-              setSearching(false)
-              setLoadingFeed(false)
-              setFeedError(null)
-              setLocalError(null)
-              setYtError(null)
-              if (next !== 'search') setActiveFeed(null)
-            }}
-          />
+            onChange={changeMode}
+          />}
 
           {/* 1. 站内搜索播客 */}
           {mode === 'search' && !activeFeed && (
@@ -319,8 +330,9 @@ export default function PodcastImportSheet({
                     type="search"
                     value={query}
                     onChange={e => changeQuery(e.target.value)}
-                    placeholder="搜索英文或中文播客，如 TED、BBC、Huberman…"
+                    placeholder="搜播客，或粘贴链接"
                     aria-label="搜索播客节目"
+                    onPaste={e => { const value = e.clipboardData.getData('text').trim(); if (/^https?:\/\//i.test(value)) { e.preventDefault(); void runSearch(value) } }}
                     enterKeyHint="search"
                     autoCapitalize="none"
                     autoCorrect="off"
@@ -331,24 +343,6 @@ export default function PodcastImportSheet({
                   {searching ? '搜索中' : '搜索'}
                 </button>
               </form>
-
-              {results.length === 0 && !searching && (
-                <div className="pod-quick-picks">
-                  <p className="text-xs text-[var(--color-sub)] mb-2">热门英语播客快速搜索</p>
-                  <div className="pod-quick-grid">
-                    {QUICK_PICKS.map(name => (
-                      <button
-                        key={name}
-                        type="button"
-                        className="pod-quick-btn"
-                        onClick={() => { void runSearch(name) }}
-                      >
-                        {name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               {searchError && <p role="alert" className="pod-err">{searchError}</p>}
               {feedError && <p role="alert" className="pod-err">{feedError}</p>}
@@ -378,7 +372,7 @@ export default function PodcastImportSheet({
                             {show.episodeCount > 0 && <><span>·</span><span className="tabular-nums">{show.episodeCount} 期</span></>}
                           </p>
                         </div>
-                        <span className="pod-show-action">选单集</span>
+
                       </button>
                     </li>
                   ))}
@@ -402,6 +396,7 @@ export default function PodcastImportSheet({
                     onChange={e => setYtUrl(e.target.value)}
                     placeholder="搜索视频、节目、嘉宾，也可粘贴链接"
                     aria-label="搜索 YouTube 视频"
+                    onPaste={e => { const value = e.clipboardData.getData('text').trim(); if (isYoutubeUrl(value)) { e.preventDefault(); void runYoutubeFetch(value) } }}
                   />
                 </label>
                 <button
@@ -432,22 +427,20 @@ export default function PodcastImportSheet({
               )}
 
               {!loadingYt && ytResults.length > 0 && <div className="mt-4 flex flex-col gap-3">
-                {ytResults.map(video => <div key={video.videoId} className="flex gap-3 items-center">
+                {ytResults.map(video => <button key={video.videoId} type="button" className="quiet-result flex gap-3 items-center" disabled={ytImportId !== null} onClick={() => void importYoutubeSearchResult(video)} aria-label={`导入 ${video.title}`}>
                   <img src={video.cover} alt="" className="w-24 aspect-video object-cover rounded-xl" loading="lazy" referrerPolicy="no-referrer" />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold line-clamp-2">{video.title}</p>
-                    <p className="text-xs text-[var(--color-sub)] mt-1">{video.author} · {fmtDuration(video.duration)}</p>
+                    <p className="text-xs text-[var(--color-sub)] mt-1">{video.author} · {fmtDuration(video.duration)}{importedIds.has(video.videoId) ? ' · 已导入' : ''}</p>
                   </div>
-                  <button className="pill-button is-small shrink-0" disabled={ytImportId !== null} onClick={() => void importYoutubeSearchResult(video)} aria-label={`导入 ${video.title}`}>
-                    {ytImportId === video.videoId ? <Loader2Icon className="w-4 h-4 animate-spin" /> : '导入'}
-                  </button>
-                </div>)}
+                  {ytImportId === video.videoId && <Loader2Icon className="spin" aria-hidden />}
+                </button>)}
               </div>}
 
               {ytPreview && !loadingYt && (
                 <div className="pod-yt-preview">
                   <img
-                    src={ytPreview.cover}
+                    src={ytPreview.cover || undefined}
                     alt={ytPreview.title}
                     referrerPolicy="no-referrer"
                     className="pod-yt-thumb"
@@ -465,31 +458,14 @@ export default function PodcastImportSheet({
                     type="button"
                     className="pill-button is-wide mt-3"
                     disabled={importingYt}
-                    onClick={() => void onConfirmYoutubeImport(true)}
+                    onClick={() => void onConfirmYoutubeImport(playOnImport)}
                   >
                     <PlayIcon className="w-4 h-4" />
-                    <span>{importingYt ? '正在导入…' : '导入并开始精听'}</span>
+                    <span>{importingYt ? '正在导入…' : playOnImport ? '导入并开始精听' : '导入到列表'}</span>
                   </button>
                 </div>
               )}
 
-              {!ytPreview && !loadingYt && !ytResults.length && (
-                <div className="pod-quick-picks">
-                  <p className="text-xs text-[var(--color-sub)] mb-2">精选英语演讲一键体验</p>
-                  <div className="flex flex-col gap-2">
-                    {YOUTUBE_SAMPLES.map(sample => (
-                      <button
-                        key={sample.url}
-                        type="button"
-                        className="pod-quick-btn"
-                        onClick={() => { void runYoutubeFetch(sample.url) }}
-                      >
-                        {sample.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -519,32 +495,7 @@ export default function PodcastImportSheet({
                 </button>
               </form>
               {feedError && <p className="pod-err mt-3">{feedError}</p>}
-              <p className="text-xs text-[var(--color-sub)] mt-3 leading-relaxed">
-                支持苹果播客分享页（podcasts.apple.com）、YouTube 视频链接、各大平台 RSS 订阅地址以及直链音频；播放时自动走流式代理，避免跨域失败。
-              </p>
-            </div>
-          )}
 
-          {/* 3. 本地音频上传兜底 */}
-          {mode === 'local' && (
-            <div className="pod-section">
-              <input
-                ref={fileRef}
-                type="file"
-                accept="audio/*,.mp3,.m4a,.wav,.ogg"
-                hidden
-                onChange={e => { void onPickLocalAudio(e.target.files) }}
-              />
-              <button
-                type="button"
-                className="pod-local-drop"
-                onClick={() => fileRef.current?.click()}
-              >
-                <UploadIcon className="w-7 h-7 text-[var(--primary)]" />
-                <strong>选择本地播客音频文件</strong>
-                <span>支持 MP3 / M4A / WAV，保存在本机并支持 AI 生成双语字幕</span>
-              </button>
-              {localError && <p className="pod-err mt-3">{localError}</p>}
             </div>
           )}
 
@@ -578,41 +529,14 @@ export default function PodcastImportSheet({
                   const busy = importingId === ep.id
                   const imported = importedIds.has(ep.id)
                   return (
-                    <li key={ep.id} className="pod-ep-row">
-                      <div className="min-w-0 flex-1">
-                        <p className="pod-ep-title">{ep.title}</p>
-                        <p className="pod-ep-meta">
-                          <span>{ep.date}</span>
-                          {ep.duration > 0 && <><span>·</span><span className="tabular-nums">{fmtDuration(ep.duration)}</span></>}
-                        </p>
-                      </div>
-                      <div className="pod-ep-actions">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => { void onImportEpisode(ep, true) }}
-                          className="pill-button is-small"
-                        >
-                          {busy ? <Loader2Icon className="w-3.5 h-3.5 animate-spin" /> : <PlayIcon className="w-3.5 h-3.5" />}
-                          <span>{imported ? '去听' : '导入并听'}</span>
-                        </button>
-                        {!imported && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => { void onImportEpisode(ep, false) }}
-                            className="row-button"
-                            aria-label="仅导入到列表"
-                          >
-                            仅导入
-                          </button>
-                        )}
-                        {imported && (
-                          <span className="text-xs text-[var(--primary)] font-semibold flex items-center gap-0.5">
-                            <CheckIcon className="w-3.5 h-3.5" />已导入
-                          </span>
-                        )}
-                      </div>
+                    <li key={ep.id}>
+                      <button type="button" className="pod-ep-row quiet-result" disabled={busy} onClick={() => { void onImportEpisode(ep, playOnImport) }} aria-label={`${imported ? '打开' : playOnImport ? '导入并听' : '仅导入'} ${ep.title}`}>
+                        <div className="min-w-0 flex-1">
+                          <p className="pod-ep-title">{ep.title}</p>
+                          <p className="pod-ep-meta">{ep.date}{ep.duration > 0 ? ` · ${fmtDuration(ep.duration)}` : ''}{imported ? ' · 已导入' : ''}</p>
+                        </div>
+                        {busy && <Loader2Icon className="spin" aria-hidden />}
+                      </button>
                     </li>
                   )
                 })}

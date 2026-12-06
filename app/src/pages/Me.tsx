@@ -1,8 +1,10 @@
+import ActionMenu, { MenuItem } from '../components/ActionMenu'
+import { Sheet, SheetContent, SheetTitle } from '../components/ui/sheet'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode, SVGProps } from 'react'
 import {
-  BookOpenIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, DatabaseIcon, DownloadIcon, FileTextIcon, HeartIcon,
-  InfoIcon, MoonIcon, TargetIcon,
+  BookOpenIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, HeartIcon,
+ MoonIcon, TargetIcon,
 } from 'lucide-react'
 import { useCatalog, usePlayerActions } from '../store/PlayerContext'
 import { setThemeAndReload } from '../lib/appearance'
@@ -76,7 +78,7 @@ function useSettings() {
 }
 
 /** 分组里的一行：玫红线性图标 · 标题 · 右侧值/控件 · 可选 chevron */
-function Row({ icon: RowIcon, label, value, onClick, children }: {
+function Row({ icon: _icon, label, value, onClick, children }: {
   icon: Icon
   label: string
   value?: ReactNode
@@ -85,7 +87,6 @@ function Row({ icon: RowIcon, label, value, onClick, children }: {
 }) {
   const body = (
     <>
-      <RowIcon className="me-row-icon" aria-hidden />
       <span className="group-row-label me-row-label">{label}</span>
       {value !== undefined && <span className="me-row-value">{value}</span>}
       {children}
@@ -256,6 +257,7 @@ function AboutSub() {
 }
 
 function MeHome() {
+  const [preferencesOpen, setPreferencesOpen] = useState(false)
   const { cards } = useCards()
   const summary = useStudySummary()
   const [, force] = useState(0)
@@ -325,7 +327,12 @@ function MeHome() {
 
   return (
     <div className="page me-page tab-top">
-      <IosLargeHeader title="我的" />
+      <IosLargeHeader title="我的" action={<ActionMenu label="数据与应用选项">
+        <MenuItem className="app-menu-item" onSelect={() => { void doExport() }}>导出学习记录</MenuItem>
+        <MenuItem className="app-menu-item" onSelect={() => fileInput.current?.click()}>导入学习记录</MenuItem>
+        <MenuItem className="app-menu-item" disabled={cacheStatus === 'clearing'} onSelect={() => { void clearCache() }}>{cacheStatus === 'clearing' ? '清除中…' : '清除资源缓存'}</MenuItem>
+        <MenuItem className="app-menu-item" onSelect={() => openSub('about')}>素材与版本信息</MenuItem>
+      </ActionMenu>} />
       <section className="me-card">
         <div className="me-stats">
           {[
@@ -346,10 +353,18 @@ function MeHome() {
       </section>
 
       <div className="group me-group">
-        <Row icon={BookOpenIcon} label="每天新词" value={`${settings.dailyNew}词`} onClick={() => openSub('daily')} />
-        <Row icon={TargetIcon} label="目标记忆率" value={pctLabel(settings.retention)} onClick={() => openSub('retention')} />
-        <Row icon={MoonIcon} label="外观" value={THEMES.find(([k]) => k === settings.theme)?.[1]} onClick={() => openSub('theme')} />
+        <Row icon={BookOpenIcon} label="学习偏好" value={`${settings.dailyNew} 词 / 天`} onClick={() => setPreferencesOpen(true)} />
       </div>
+      <Sheet open={preferencesOpen} onOpenChange={setPreferencesOpen}>
+        <SheetContent side="bottom" className="app-sheet">
+          <SheetTitle className="app-sheet-title">学习偏好</SheetTitle>
+          <div className="app-sheet-body">
+            <Row icon={BookOpenIcon} label="每天新词" value={`${settings.dailyNew}词`} onClick={() => { setPreferencesOpen(false); openSub('daily') }} />
+            <Row icon={TargetIcon} label="目标记忆率" value={pctLabel(settings.retention)} onClick={() => { setPreferencesOpen(false); openSub('retention') }} />
+            <Row icon={MoonIcon} label="外观" value={THEMES.find(([k]) => k === settings.theme)?.[1]} onClick={() => { setPreferencesOpen(false); openSub('theme') }} />
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <div className="group me-group">
         <Row icon={HeartIcon} label="我的收藏" value={favCount} onClick={() => openSub('favorites')} />
@@ -361,26 +376,9 @@ function MeHome() {
         />
       </div>
 
-      <div className="group me-group">
-        <Row icon={FileTextIcon} label="学习记录">
-          <div className="flex gap-2">
-            <button className="row-button" onClick={() => { void doExport() }}>导出</button>
-            <button className="row-button" onClick={() => fileInput.current?.click()}>导入</button>
-            <input ref={fileInput} type="file" accept="application/json,.json" className="hidden"
-              onChange={e => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = '' }} />
-          </div>
-        </Row>
-        <Row icon={DatabaseIcon} label="资源缓存">
-          <button className="me-text-button" disabled={cacheStatus === 'clearing'} onClick={() => { void clearCache() }}>
-            {cacheStatus === 'clearing' ? '清除中…' : cacheStatus === 'done' ? '已清除' : cacheStatus === 'error' ? '重试' : '清除缓存'}
-          </button>
-        </Row>
-        <p className="group-foot">{backupNote ?? '学习记录仅保存在本机，换设备前请先导出。'}</p>
-      </div>
-
-      <div className="group me-group">
-        <Row icon={InfoIcon} label="素材与版本信息" onClick={() => openSub('about')} />
-      </div>
+      <input ref={fileInput} type="file" accept="application/json,.json" hidden
+        onChange={e => { const f = e.target.files?.[0]; if (f) void doImport(f); e.target.value = '' }} />
+      <p className="group-foot" role={backupNote ? 'status' : undefined}>{backupNote ?? (cacheStatus === 'done' ? '资源缓存已清除' : cacheStatus === 'error' ? '缓存清理失败，请重试' : '记录保存在本机')}</p>
     </div>
   )
 }

@@ -1,17 +1,17 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { CheckIcon, ChevronsUpDownIcon, HeadphonesIcon, PlusIcon, RadioIcon, Trash2Icon } from 'lucide-react'
+import { CheckIcon, ChevronsUpDownIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useCatalog, usePlayer, usePlayerActions } from '../store/PlayerContext'
 import { useCards } from '../hooks/useCards'
 import TalkCard from '../components/TalkCard'
 import PodcastImportSheet from '../components/PodcastImportSheet'
 import IosSearchBar from '../components/ios/IosSearchBar'
-import { IosActivityRing, IosLargeHeader, IosWidgetCard, IosWidgetGrid } from '../components/ios/IosWidgets'
-import { isFinished, loadProgress, loadStats, streakDays } from '../lib/storage'
+import { IosLargeHeader } from '../components/ios/IosWidgets'
+import { isFinished, loadProgress } from '../lib/storage'
 import { deleteCustomEpisode } from '../lib/podcasts'
 import { loadEpisodeWords, loadWordbook } from '../lib/wordbook'
 import type { BookWord } from '../lib/wordbook'
-import { SERIES, showName } from '../lib/types'
+import { SERIES } from '../lib/types'
 import type { Series } from '../lib/types'
 
 type Channel = 'all' | Series
@@ -19,7 +19,6 @@ type Filter = 'all' | 'unlistened' | 'finished'
 const CHANNELS: [Channel, string][] = [['all', '全部'], ...SERIES.map(s => [s.key, s.tab] as [Channel, string])]
 const FILTERS: [Filter, string][] = [['all', '全部'], ['unlistened', '未听'], ['finished', '已听完']]
 const PAGE = 40
-const DAILY_GOAL_MINUTES = 15
 
 function syncUrl(channel: Channel, filter: Filter) {
   const params = new URLSearchParams()
@@ -35,7 +34,7 @@ const parseChannel = (value?: string | null): Channel =>
 const parseFilter = (value?: string | null): Filter =>
   FILTERS.some(([key]) => key === value) ? value as Filter : 'all'
 
-/** 节目（打开 App 的第一屏）：iOS 大标题 · iOS 搜索栏 · iOS Bento 小组件 · 频道 · 收听状态菜单 · 单集列表 */
+/** 节目（打开 App 的第一屏）：搜索 · 继续收听 · 合并筛选 · 单集列表 */
 export default function Programs({ query }: { query?: URLSearchParams }) {
   const { manifest, manifestReady, manifestError, reloadManifest } = useCatalog()
   const player = usePlayer()
@@ -48,6 +47,7 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
   const [limit, setLimit] = useState(PAGE)
   const [vocab, setVocab] = useState<{ words: BookWord[]; episodes: Record<string, number[]> } | null>(null)
   const [importOpen, setImportOpen] = useState(false)
+  const [managing, setManaging] = useState(false)
 
   useEffect(() => {
     const t = query?.get('tab')
@@ -76,11 +76,6 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
   }, [vocab, cards])
 
   const progress = loadProgress()
-  const stats = loadStats()
-  const listenedMin = Math.round(stats.seconds / 60)
-  const streak = streakDays()
-  const ringProgress = Math.min(1, listenedMin / DAILY_GOAL_MINUTES)
-  const importedCount = useMemo(() => manifest.filter(m => m.isCustom).length, [manifest])
   const resumeItem = useMemo(() => {
     const inProgress = manifest
       .filter(m => progress[m.slug] && !isFinished(progress[m.slug]) && progress[m.slug].pos > 0)
@@ -119,7 +114,6 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
             aria-label="搜索或导入播客"
           >
             <PlusIcon />
-            <span>导入播客</span>
           </button>
         }
       />
@@ -131,80 +125,36 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
         ariaLabel="搜索节目标题"
       />
 
-      {!q && (
-        <IosWidgetGrid className="mt-3">
-          <IosWidgetCard>
-            <div className="ios-widget-ring-row">
-              <IosActivityRing
-                progress={ringProgress}
-                size={48}
-                strokeWidth={5}
-                centerText={`${Math.round(ringProgress * 100)}%`}
-              />
-              <div className="min-w-0 flex-1">
-                <span className="ios-widget-kicker">精听打卡</span>
-                <strong className="ios-widget-val tabular-nums">{listenedMin} <small>分钟</small></strong>
-                <span className="ios-widget-sub tabular-nums">连续 {streak} 天</span>
-              </div>
-            </div>
-          </IosWidgetCard>
-
-          {resumeItem ? (
-            <IosWidgetCard
-              onClick={() => playTalk(resumeItem.slug)}
-              ariaLabel={`继续收听 ${resumeItem.title}`}
-            >
-              <div className="ios-widget-head">
-                <span className="ios-widget-icon is-rose"><HeadphonesIcon /></span>
-                <span className="ios-widget-kicker">{resumeItem.isCustom ? '导入播客' : '继续收听'}</span>
-              </div>
-              <p className="ios-widget-title-2">{resumeItem.title}</p>
-              <span className="ios-widget-sub">{showName(resumeItem)}</span>
-            </IosWidgetCard>
-          ) : (
-            <IosWidgetCard
-              onClick={() => setImportOpen(true)}
-              ariaLabel="站内搜索并导入外部播客"
-            >
-              <div className="ios-widget-head">
-                <span className="ios-widget-icon is-indigo"><RadioIcon /></span>
-                <span className="ios-widget-kicker">播客直搜</span>
-              </div>
-              <strong className="ios-widget-val tabular-nums">{importedCount} <small>期已导入</small></strong>
-              <span className="ios-widget-sub">直搜全球播客或贴链接</span>
-            </IosWidgetCard>
-          )}
-        </IosWidgetGrid>
-      )}
-
-      <div className="chips no-scrollbar horizontal-scroll" role="group" aria-label="频道">
-        {CHANNELS.map(([key, label]) => (
-          <button key={key} className="chip" aria-pressed={channel === key} onClick={() => choose(key, filter)}>
-            {label}
-          </button>
-        ))}
-      </div>
-
+      {!q && resumeItem && <button className="quiet-resume" onClick={() => playTalk(resumeItem.slug)} aria-label={`继续收听 ${resumeItem.title}`}>
+        <span>继续收听</span><strong>{resumeItem.title}</strong>
+      </button>}
       <div className="list-head">
-        <span>{manifestReady ? `${list.length} 期` : ''}</span>
         <DropdownMenu.Root modal={false}>
-          <DropdownMenu.Trigger className="list-head-menu" aria-label="收听状态">
-            {filter === 'all' ? '全部状态' : FILTERS.find(([key]) => key === filter)?.[1]}
+          <DropdownMenu.Trigger className="list-head-menu" aria-label="筛选节目">
+            {CHANNELS.find(([key]) => key === channel)?.[1]}{filter !== 'all' ? ` · ${FILTERS.find(([key]) => key === filter)?.[1]}` : ''}
             <ChevronsUpDownIcon aria-hidden />
           </DropdownMenu.Trigger>
-          <DropdownMenu.Portal>
-            <DropdownMenu.Content className="app-menu" align="end" sideOffset={6}>
-              <DropdownMenu.RadioGroup value={filter} onValueChange={v => choose(channel, parseFilter(v))}>
-                {FILTERS.map(([key, label]) => (
-                  <DropdownMenu.RadioItem key={key} value={key} className="app-menu-item">
-                    {label}
-                    <DropdownMenu.ItemIndicator><CheckIcon /></DropdownMenu.ItemIndicator>
-                  </DropdownMenu.RadioItem>
-                ))}
-              </DropdownMenu.RadioGroup>
-            </DropdownMenu.Content>
-          </DropdownMenu.Portal>
+          <DropdownMenu.Portal><DropdownMenu.Content className="app-menu" align="start" sideOffset={6}>
+            <DropdownMenu.Label className="quiet-menu-label">频道</DropdownMenu.Label>
+            <DropdownMenu.RadioGroup value={channel} onValueChange={v => choose(parseChannel(v), filter)}>
+              {CHANNELS.map(([key,label]) => <DropdownMenu.RadioItem key={key} value={key} className="app-menu-item">
+                {label}<DropdownMenu.ItemIndicator><CheckIcon /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
+            <DropdownMenu.Separator className="quiet-menu-separator" />
+            <DropdownMenu.Label className="quiet-menu-label">收听状态</DropdownMenu.Label>
+            <DropdownMenu.RadioGroup value={filter} onValueChange={v => choose(channel, parseFilter(v))}>
+              {FILTERS.map(([key,label]) => <DropdownMenu.RadioItem key={key} value={key} className="app-menu-item">
+                {label}<DropdownMenu.ItemIndicator><CheckIcon /></DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>)}
+            </DropdownMenu.RadioGroup>
+            {manifest.some(item => item.isCustom) && <>
+              <DropdownMenu.Separator className="quiet-menu-separator" />
+              <DropdownMenu.Item className="app-menu-item" onSelect={() => setManaging(v => !v)}>{managing ? '结束管理' : '管理导入节目'}</DropdownMenu.Item>
+            </>}
+          </DropdownMenu.Content></DropdownMenu.Portal>
         </DropdownMenu.Root>
+        <span>{manifestReady ? `${list.length} 期` : ''}</span>
       </div>
 
       {manifestError ? (
@@ -236,7 +186,7 @@ export default function Programs({ query }: { query?: URLSearchParams }) {
                   showSeries={channel === 'all' || channel === 'featured' || channel === 'imported'}
                   nowPlaying={player.slug === item.slug ? (player.playing ? 'playing' : 'paused') : undefined}
                 />
-                {item.isCustom && (
+                {item.isCustom && managing && (
                   <button
                     type="button"
                     className="episode-row-delete"

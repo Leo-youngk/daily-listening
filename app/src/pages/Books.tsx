@@ -1,12 +1,13 @@
 import { useDeferredValue, useMemo, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { BookOpenIcon, BookmarkIcon, ChevronRightIcon, PlusIcon, Trash2Icon, UploadIcon } from 'lucide-react'
+import { PlusIcon, Trash2Icon, UploadIcon } from 'lucide-react'
 import { deleteBook, importBookFile, useBooks } from '../lib/books'
 import { useSentenceNotes } from '../lib/notes'
 import { navigate } from '../hooks/useHashRoute'
 import type { BookRecord } from '../lib/db'
+import ActionMenu, { MenuItem } from '../components/ActionMenu'
 import IosSearchBar from '../components/ios/IosSearchBar'
-import { IosActivityRing, IosLargeHeader, IosWidgetCard, IosWidgetGrid } from '../components/ios/IosWidgets'
+import { IosLargeHeader } from '../components/ios/IosWidgets'
 
 function formatWordCount(count: number): string {
   if (count >= 10_000) return `${(count / 10_000).toFixed(1)} 万词`
@@ -52,7 +53,7 @@ function BookCover({ book, size = 'grid' }: { book: BookRecord; size?: 'hero' | 
 
 /**
  * 「阅读」Tab（Apple Books / iOS 18 书架 + Bento 小组件）：
- * iOS 大标题 · 搜索栏 · 阅读进度环 & AI 难句笔记双小组件 · 正在阅读主卡 · 多列书架
+ * 搜索 · 继续阅读 · 书架；笔记与管理收进书架选项
  */
 export default function Books() {
   const { books, ready } = useBooks()
@@ -64,6 +65,7 @@ export default function Books() {
   const deferredKeyword = useDeferredValue(keyword)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   const handleFiles = async (files: FileList | null) => {
@@ -103,11 +105,6 @@ export default function Books() {
       || b.format.toLowerCase().includes(q))
   }, [books, q])
 
-  const avgProgress = books.length
-    ? Math.round(books.reduce((sum, b) => sum + b.progressPct, 0) / books.length)
-    : 0
-  const totalChapters = books.reduce((sum, b) => sum + b.chapterCount, 0)
-
   return (
     <div
       className={`page books-page tab-top ${dragging ? 'is-dragging' : ''}`}
@@ -127,15 +124,19 @@ export default function Books() {
       <IosLargeHeader
         title="阅读"
         action={
-          <button
+          <div className="quiet-actions"><button
             type="button"
             className="ios-tint-btn"
             disabled={importing}
             onClick={() => inputRef.current?.click()}
           >
             <PlusIcon />
-            <span>{importing ? '解析中…' : '导入书籍'}</span>
+            <span className="sr-only">{importing ? '解析中…' : '导入书籍'}</span>
           </button>
+          <ActionMenu label="书架选项">
+            <MenuItem className="app-menu-item" onSelect={() => setEditing(v => !v)}>{editing ? '结束管理' : '管理书籍'}</MenuItem>
+            <MenuItem className="app-menu-item" onSelect={() => navigate('/words', { seg: 'notes' })}>难句笔记{notes.length ? ` · ${notes.length}` : ''}</MenuItem>
+          </ActionMenu></div>
         }
       />
 
@@ -153,46 +154,8 @@ export default function Books() {
         <p className="books-banner is-err mt-3" role="alert">{errorMsg}</p>
       )}
 
-      {/* iOS Bento 阅读与笔记小组件 */}
-      {!q && (
-        <IosWidgetGrid className="mt-3 mb-4">
-          <IosWidgetCard
-            onClick={featured ? () => navigate(`/book/${encodeURIComponent(featured.id)}`) : () => inputRef.current?.click()}
-            ariaLabel="查看当前阅读进度"
-          >
-            <div className="ios-widget-ring-row">
-              <IosActivityRing
-                progress={(featured ? featured.progressPct : avgProgress) / 100}
-                size={48}
-                strokeWidth={5}
-                centerText={`${featured ? featured.progressPct : avgProgress}%`}
-                accent="#0A84FF"
-              />
-              <div className="min-w-0 flex-1">
-                <span className="ios-widget-kicker">阅读进度</span>
-                <strong className="ios-widget-val tabular-nums">{books.length} <small>本书</small></strong>
-                <span className="ios-widget-sub tabular-nums">共 {totalChapters} 章节</span>
-              </div>
-            </div>
-          </IosWidgetCard>
-
-          <IosWidgetCard
-            onClick={() => navigate('/words', { seg: 'notes' })}
-            ariaLabel="打开 AI 难句与阅读笔记"
-          >
-            <div className="ios-widget-head">
-              <span className="ios-widget-icon is-rose"><BookmarkIcon /></span>
-              <span className="ios-widget-kicker">AI 难句本</span>
-              <ChevronRightIcon className="ios-widget-chevron" aria-hidden />
-            </div>
-            <strong className="ios-widget-val tabular-nums">{notes.length} <small>条笔记</small></strong>
-            <span className="ios-widget-sub">长难句拆解与收藏</span>
-          </IosWidgetCard>
-        </IosWidgetGrid>
-      )}
-
       {/* 视觉主锚点：正在阅读 */}
-      {ready && featured && !q && (
+      {ready && featured && featured.progressPct > 0 && !q && (
         <section className="book-hero" aria-label="正在阅读">
           <button
             type="button"
@@ -218,10 +181,7 @@ export default function Books() {
               <div className="book-hero-progress" aria-hidden>
                 <span style={{ width: `${Math.max(featured.progressPct, featured.progressPct > 0 ? 4 : 0)}%` }} />
               </div>
-              <span className="book-hero-cta">
-                <BookOpenIcon className="w-4 h-4" />
-                {featured.progressPct > 0 ? '继续阅读' : '立即阅读'}
-              </span>
+
             </div>
           </button>
         </section>
@@ -263,6 +223,7 @@ export default function Books() {
                     type="button"
                     className="book-tile-open"
                     onClick={() => navigate(`/book/${encodeURIComponent(book.id)}`)}
+                    onContextMenu={e => { e.preventDefault(); setEditing(true) }}
                   >
                     <BookCover book={book} size="grid" />
                     <div className="book-tile-progress" aria-hidden>
@@ -275,7 +236,7 @@ export default function Books() {
                       <span className="tabular-nums shrink-0">{book.progressPct}%</span>
                     </p>
                   </button>
-                  <div className="book-tile-actions">
+                  {editing && <div className="book-tile-actions">
                     <span className="book-tile-fmt">{formatLabel(book.format)} · {book.chapterCount} 章</span>
                     {confirming ? (
                       <div className="flex items-center gap-2">
@@ -307,7 +268,7 @@ export default function Books() {
                         <Trash2Icon className="w-3.5 h-3.5" />
                       </button>
                     )}
-                  </div>
+                  </div>}
                 </article>
               )
             })}
@@ -315,9 +276,7 @@ export default function Books() {
         )}
       </section>
 
-      <p className="books-drop-hint">
-        支持拖入或导入本地 .epub / .txt / .md 文件，解析在后台线程运行，数据保存在本机。
-      </p>
+
     </div>
   )
 }

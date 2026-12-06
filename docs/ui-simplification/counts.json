@@ -1,0 +1,40 @@
+{
+  "baseline": "80dc6ee42925ca3befbd6936af1278aa8dacf1f7",
+  "device": "Chromium iPhone 15 Pro emulation",
+  "scope": "Default rendered buttons, tabs, inputs, sliders and summaries. Content navigation rows excluded, row delete buttons included. Whole page, not just viewport. Sentence text remains focusable; contextual actions are measured only when shown.",
+  "screens": {
+    "programs": {
+      "before": 11,
+      "after": 4
+    },
+    "import": {
+      "before": 13,
+      "after": 6
+    },
+    "books": {
+      "before": 7,
+      "after": 3
+    },
+    "reader": {
+      "before": 30,
+      "after": 5
+    },
+    "me": {
+      "before": 9,
+      "after": 4
+    },
+    "player": {
+      "before": 11,
+      "after": 9
+    },
+    "dictionary": {
+      "before": 4,
+      "after": 4
+    }
+  },
+  "totals": {
+    "before": 85,
+    "after": 35,
+    "reduction_percent": 58.8
+  }
+}

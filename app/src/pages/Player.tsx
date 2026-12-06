@@ -7,7 +7,7 @@ import { loadSettings, saveSettings, toggleFavorite, isFavorite } from '../lib/s
 import type { Sentence, Settings } from '../lib/types'
 import { fmtTime } from '../lib/format'
 import {
-  ChevronDownIcon, EllipsisIcon, ExternalLinkIcon, HeartIcon, Loader2Icon, MinusIcon, PauseIcon, PlayIcon, PlusIcon,
+  ChevronDownIcon, ExternalLinkIcon, Loader2Icon, MinusIcon, PauseIcon, PlayIcon, PlusIcon,
   SkipBackIcon, SkipForwardIcon, SparklesIcon,
 } from 'lucide-react'
 import { Slider } from '@/components/ui/slider'
@@ -25,7 +25,7 @@ import PlaybackScrubber from '../components/PlaybackScrubber'
 import Cover from '../components/Cover'
 import EpisodeWords from '../components/EpisodeWords'
 import Segmented from '../components/Segmented'
-import { NotesIcon } from '../components/Icons'
+import ActionMenu, { MenuItem } from '../components/ActionMenu'
 import { useCards } from '../hooks/useCards'
 import { useCoverTint } from '../hooks/useCoverTint'
 import { isMastered } from '../lib/srs'
@@ -45,7 +45,6 @@ type View = Settings['playerView']
 const VIEWS = [['play', '播放'], ['text', '文稿']] as const
 const RATES = [0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2]
 /** 倍速胶囊点一下轮换的档位；更多档位在"···"里 */
-const QUICK_RATES = [0.8, 1, 1.2, 1.5]
 const LOOPS = [['0', '关'], ['1', '1 次'], ['3', '3 次'], ['999', '无限']] as const
 const fmtRate = (r: number) => `${r.toFixed(1)}×`
 
@@ -704,11 +703,7 @@ export default function Player({ slug }: { slug: string }) {
   }, [slug, transcribing, p])
 
   const translationCard = talk?.isCustom && sentences.some(sentence => !sentence.zh?.trim()) ? (
-    <div className="player-ai-sub-card">
-      <div className="player-ai-sub-copy">
-        <strong>英文字幕已就绪</strong>
-        <p>直接补充中文翻译，保留现有字幕和时间轴。</p>
-      </div>
+    <div className="quiet-caption-action player-ai-sub-card">
       <button type="button" className="pill-button is-small" onClick={() => void handleGenerateSubtitles()} disabled={transcribing}>
         {transcribing ? <><Loader2Icon className="spin" /> 翻译中 {Math.round(sentences.filter(sentence => sentence.zh?.trim()).length / Math.max(1, sentences.length) * 100)}%</> : <><SparklesIcon /> 生成中文翻译</>}
       </button>
@@ -716,10 +711,6 @@ export default function Player({ slug }: { slug: string }) {
     </div>
   ) : null
 
-  const cycleRate = () => {
-    const next = QUICK_RATES[(QUICK_RATES.indexOf(settings.rate) + 1) % QUICK_RATES.length] ?? 1
-    updateSettings({ rate: next })
-  }
   const openText = useCallback(() => updateSettings({ playerView: 'text' }), []) // eslint-disable-line react-hooks/exhaustive-deps
   const nowIdx = sentences[position.currentIdx] ? position.currentIdx : 0
   const nowSentence = sentences[nowIdx]
@@ -757,24 +748,12 @@ export default function Player({ slug }: { slug: string }) {
       {buffering ? <span className="player-spinner" /> : p.playing ? <PauseIcon /> : <PlayIcon />}
     </button>
   )
-  const rateButton = (
-    <button className="player-pill" onClick={cycleRate} aria-label={`播放速度 ${settings.rate} 倍，点击切换`}>
-      {fmtRate(settings.rate)}
-    </button>
-  )
-  const wordsButton = (
-    <button className="player-pill" onClick={() => setShowWords(true)} disabled={!talk} aria-label="本集词汇">
-      <NotesIcon />词汇
-    </button>
-  )
-  // 播放、文稿两个视图共用一排：倍速 · 上一句 · 播放 · 下一句 · 词汇
+  // 播放、文稿两个视图共用一排：上一句 · 播放 · 下一句；倍速与词汇收进播放选项
   const transport = (
     <div className="player-transport">
-      {rateButton}
       <button className="player-step" onClick={() => stepSentence(-1)} aria-label="上一句"><SkipBackIcon /></button>
       {toggleButton}
       <button className="player-step" onClick={() => stepSentence(1)} aria-label="下一句"><SkipForwardIcon /></button>
-      {wordsButton}
     </div>
   )
 
@@ -793,9 +772,11 @@ export default function Player({ slug }: { slug: string }) {
           label="播放页视图"
           onChange={v => updateSettings({ playerView: v })}
         />
-        <button className="player-icon" onClick={() => setShowSettings(true)} aria-label="播放设置">
-          <EllipsisIcon />
-        </button>
+        <ActionMenu label="播放选项">
+          <MenuItem className="app-menu-item" disabled={!talk} onSelect={() => setShowWords(true)}>本集词汇</MenuItem>
+          <MenuItem className="app-menu-item" onSelect={() => { toggleFavorite(slug); force(x => x + 1) }}>{fav ? '取消收藏' : '收藏节目'}</MenuItem>
+          <MenuItem className="app-menu-item" onSelect={() => setShowSettings(true)}>播放设置 · {fmtRate(settings.rate)}</MenuItem>
+        </ActionMenu>
       </header>
 
       {/* YouTube 同步播放器：切换「播放 / 文稿」时不卸载，持续同步音频与双语字幕 */}
@@ -830,14 +811,7 @@ export default function Player({ slug }: { slug: string }) {
             <h1 className="player-now-title" tabIndex={-1}>{displayTalk?.title ?? '加载中…'}</h1>
             {displayTalk && <p className="player-now-series">{showName(displayTalk)}</p>}
           </div>
-          <button
-            className={cn('player-heart', fav && 'is-on')}
-            onClick={() => { toggleFavorite(slug); force(x => x + 1) }}
-            aria-label={fav ? '取消收藏' : '收藏'}
-            aria-pressed={fav}
-          >
-            <HeartIcon />
-          </button>
+
         </div>
         {nowSentence ? (
           <NowLine
@@ -849,10 +823,9 @@ export default function Player({ slug }: { slug: string }) {
             onOpen={openText}
           />
         ) : talk?.isCustom ? (
-          <div className="player-ai-sub-card">
+          <div className="quiet-caption-action player-ai-sub-card">
             <div className="player-ai-sub-copy">
               <strong>{talk.youtubeId ? '获取视频字幕' : '还没有双语字幕'}</strong>
-              <p>{talk.youtubeId ? '优先获取视频原有英文字幕，获取后可直接补充中文翻译。' : '点击即可用 AI 听译音频，自动生成带时间轴的中英对照字幕与核心生词。'}</p>
             </div>
             <button
               type="button"
@@ -894,10 +867,9 @@ export default function Player({ slug }: { slug: string }) {
       >
         {status}
         {view === 'text' && talk && sentences.length === 0 && talk.isCustom && (
-          <div className="player-ai-sub-card is-text-view">
+          <div className="quiet-caption-action player-ai-sub-card is-text-view">
             <div className="player-ai-sub-copy">
               <strong>{talk.youtubeId ? '获取这期视频的字幕' : '为这期导入播客生成双语字幕'}</strong>
-              <p>{talk.youtubeId ? '获取 YouTube 原有字幕并保留时间轴，已有英文后即可生成中文翻译。' : 'AI 将直接听译音频内容，生成带时间轴的英文原稿、中文意译及重点词汇，生成后即可逐词查词和难句拆解。'}</p>
             </div>
             <button
               type="button"

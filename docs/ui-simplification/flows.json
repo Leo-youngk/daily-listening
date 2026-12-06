@@ -1,0 +1,14 @@
+{
+  "checks": [
+    "channel and listening filters",
+    "paste YouTube across modes; import without playback",
+    "RSS import-only and playback from result row",
+    "local upload from menu",
+    "native text selection and Enter sentence analysis",
+    "contents, typography and chapter vocabulary",
+    "library cancel/confirm deletion",
+    "learning preferences, backup export/import",
+    "episode words, favorite, speed and quality settings"
+  ],
+  "pageErrors": []
+}
