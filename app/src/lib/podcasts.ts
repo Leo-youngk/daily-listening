@@ -188,6 +188,11 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
   const now = Date.now()
   const slug = `yt_${video.videoId}`
   const existing = await db.customEpisodes.get(slug)
+  const translated = new Map<string, string>()
+  for (const sentence of existing?.sentences ?? []) {
+    const key = JSON.stringify([sentence.start, sentence.en])
+    if (sentence.zh?.trim() && !translated.has(key)) translated.set(key, sentence.zh)
+  }
   const record: CustomEpisodeRecord = {
     slug,
     title: video.title.trim() || `YouTube (${video.videoId})`,
@@ -201,7 +206,7 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
     feedUrl: video.sourceUrl,
     sentences: video.sentences.length ? video.sentences.map(sentence => ({
       ...sentence,
-      zh: sentence.zh || existing?.sentences.find(old => old.start === sentence.start && old.en === sentence.en)?.zh || '',
+      zh: sentence.zh?.trim() ? sentence.zh : translated.get(JSON.stringify([sentence.start, sentence.en])) || '',
     })) : (existing?.sentences ?? []),
     keywords: existing?.keywords ?? [],
     transcriptPartial: video.sentences.length ? undefined : existing?.transcriptPartial,

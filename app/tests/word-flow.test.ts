@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
@@ -170,4 +171,44 @@ it('连续点三次立即推进三词，切词不用会短暂冻结输入的页�
   expect(word()).toBe('word-3')
   expect(updates).toHaveLength(0)
   expect(history.length).toBe(depth)
+})
+
+
+it('P27 generated next/previous walks preserve list order and never add browser history entries', async () => {
+  await fc.assert(fc.asyncProperty(fc.array(fc.boolean(), { minLength: 1, maxLength: 25 }), async steps => {
+    await act(async () => root.unmount())
+    sessionStorage.clear(); localStorage.clear()
+    root = createRoot(host)
+    await start()
+    await click(host.querySelector<HTMLButtonElement>('.words-row')!)
+    const depth = history.length
+    let index = 0
+    for (const forward of steps) {
+      const button = control(forward ? '下一个单词' : '上一个单词')
+      if (!button.disabled) { await click(button); index += forward ? 1 : -1 }
+      expect(word()).toBe(`word-${index}`)
+      expect(history.length).toBe(depth)
+    }
+  }), { numRuns: 30 })
+})
+
+
+it('P45 stale examples never replace a newer word regardless of response completion order', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), fc.nat({ max: 100000 }), async (oldFirst, nonce) => {
+    await act(async () => root.unmount())
+    localStorage.clear(); sessionStorage.clear()
+    const pending = new Map<string, (examples: CardExample[]) => void>()
+    state.examples.mockImplementation(term => new Promise(resolve => pending.set(term, resolve)))
+    root = createRoot(host)
+    await start()
+    await click(host.querySelector<HTMLButtonElement>('.words-row')!)
+    await click(control('下一个单词'))
+    for (const term of oldFirst ? ['word-0','word-1'] : ['word-1','word-0']) {
+      const en = `${term === 'word-0' ? 'stale' : 'current'} example ${nonce}`
+      await act(async () => pending.get(term)!([{ slug: 'test', i: 0, en, start: 0, own: false }]))
+      expect(word()).toBe('word-1')
+      expect(host.textContent).not.toContain(`stale example ${nonce}`)
+    }
+    expect(host.textContent).toContain(`current example ${nonce}`)
+  }), { numRuns: 30 })
 })

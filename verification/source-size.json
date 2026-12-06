@@ -1,0 +1,30 @@
+{
+  "base": "38bfc0d04e8dbce1cf3bb610a60a3dbab057d7d7",
+  "unit": "physical lines (blank lines and comments included)",
+  "scopes": {
+    "all_source_including_tests_and_verification": {
+      "before": 23589,
+      "after": 23493,
+      "removed_net": 96,
+      "reduction_percent": 0.40696935012081903
+    },
+    "runtime": {
+      "before": 17174,
+      "after": 16124,
+      "removed_net": 1050,
+      "reduction_percent": 6.113893094212181
+    },
+    "backend": {
+      "before": 3551,
+      "after": 2480,
+      "removed_net": 1071,
+      "reduction_percent": 30.160518163897493
+    },
+    "local_server": {
+      "before": 1266,
+      "after": 150,
+      "removed_net": 1116,
+      "reduction_percent": 88.15165876777252
+    }
+  }
+}

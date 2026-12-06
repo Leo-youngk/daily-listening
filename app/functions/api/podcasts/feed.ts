@@ -3,14 +3,14 @@
  * 播客源解析：支持 Apple Podcasts 分享链、RSS/Atom XML、直链音频，15 分钟边缘缓存
  */
 import type { CfPagesContext } from '../../_lib/cf-ai'
-import { assertPublicHttpUrl, getEdgeCache, jsonResp, parseRssOrAtomXml } from '../../_lib/cf-ai'
+import { assertPublicHttpUrl, fetchPublicHttpUrl, getEdgeCache, jsonResp, parseRssOrAtomXml } from '../../_lib/cf-ai'
 
 export const onRequestGet = async (context: CfPagesContext): Promise<Response> => {
   const reqUrl = new URL(context.request.url)
   const rawUrl = (reqUrl.searchParams.get('url') ?? '').trim()
   if (!rawUrl) return jsonResp({ error: '请提供有效的播客链接或 RSS 地址' }, 400)
 
-  const cache = getEdgeCache()
+  const cache = getEdgeCache(context.env)
   const cacheKey = new Request(`${reqUrl.origin}/__cf_pod_feed/v1/${encodeURIComponent(rawUrl)}`)
   if (cache) {
     const hit = await cache.match(cacheKey)
@@ -61,14 +61,13 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
       return jsonResp(direct, 200, 900)
     }
 
-    const upstream = await fetch(targetUrl, {
+    const upstream = await fetchPublicHttpUrl(targetUrl, {
       headers: {
         'User-Agent': 'DailyListeningPodcastClient/1.0',
         Accept: 'application/rss+xml, application/xml, text/xml, */*',
       },
-      redirect: 'follow',
       signal: AbortSignal.any([context.request.signal, AbortSignal.timeout(12000)]),
-    })
+    }, context.env)
     if (!upstream.ok) return jsonResp({ error: `播客源返回 HTTP ${upstream.status}` }, 502)
 
     const contentType = upstream.headers.get('content-type') || ''

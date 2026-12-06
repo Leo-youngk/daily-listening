@@ -39,6 +39,7 @@ const TIMEOUT_REASON = 'dtl-timeout'
 
 export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}): Promise<T> {
   const { signal, timeoutMs = 12_000, retries = 1 } = options
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   let lastError: unknown
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {

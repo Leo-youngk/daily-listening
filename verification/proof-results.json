@@ -1,0 +1,19 @@
+{
+  "status": "proved",
+  "obligations": [
+    "binary.initial-invariant",
+    "binary.midpoint-bounds-and-no-signed-overflow",
+    "binary.lower-branch-preserves-invariant",
+    "binary.upper-branch-preserves-invariant",
+    "binary.lower-branch-strictly-decreases-variant",
+    "binary.upper-branch-strictly-decreases-variant",
+    "binary.exit-partitions-all-indices",
+    "binary.exit-answer-is-clamped-last-start",
+    "interval.maxEnd-pruning-cannot-discard-a-hit",
+    "interval.start-pruning-cannot-discard-a-right-hit",
+    "range.explicit-is-bounded-and-nonempty",
+    "range.suffix-is-bounded-and-nonempty",
+    "range.partial-guard-prevents-empty-stream"
+  ],
+  "count": 13
+}

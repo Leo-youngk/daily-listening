@@ -289,7 +289,9 @@ export async function updateBookProgress(
   chapterProgress: number,
   chapterCount: number,
 ): Promise<void> {
-  const clamped = Math.max(0, Math.min(1, chapterProgress))
+  chapterCount = Number.isFinite(chapterCount) ? Math.max(0, Math.trunc(chapterCount)) : 0
+  currentChapter = Number.isFinite(currentChapter) ? Math.max(0, Math.min(Math.trunc(currentChapter), Math.max(0, chapterCount - 1))) : 0
+  const clamped = Number.isFinite(chapterProgress) ? Math.max(0, Math.min(1, chapterProgress)) : 0
   const progressPct = chapterCount > 0
     ? Math.min(100, Math.round(((currentChapter + clamped) / chapterCount) * 100))
     : 0

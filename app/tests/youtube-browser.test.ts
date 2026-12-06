@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 // @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const state=vi.hoisted(()=>({limits:vi.fn(),launch:vi.fn()}))
@@ -28,4 +29,15 @@ it('avoids creating a browser when the account is temporarily rate limited',asyn
  state.limits.mockResolvedValue({allowedBrowserAcquisitions:0})
  await expect(fetchBrowserYoutubeEpisode('-d1dvrj_fMk',{fetch})).rejects.toThrow('繁忙')
  expect(state.launch).not.toHaveBeenCalled()
+})
+
+
+it('P42 browser fallback always releases its browser for full, partial and failed transcript panels',async()=>{
+ await fc.assert(fc.asyncProperty(fc.boolean(),fc.integer({min:1,max:50}),async(full,gap)=>{
+  const seconds=full?3262-gap:gap
+  const {browser}=makeBrowser(`Search transcript\n0:00\n0 seconds\nHello.\n${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}\n${seconds} seconds\nLast line.\nA full interview\nA channel`)
+  if(full)expect((await fetchBrowserYoutubeEpisode('-d1dvrj_fMk',{fetch})).sentences.at(-1)?.en).toBe('Last line.')
+  else await expect(fetchBrowserYoutubeEpisode('-d1dvrj_fMk',{fetch})).rejects.toThrow('视频字幕尚未完整加载')
+  expect(browser.close).toHaveBeenCalledTimes(1)
+ }),{numRuns:40})
 })

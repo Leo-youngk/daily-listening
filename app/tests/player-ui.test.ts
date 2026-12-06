@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
@@ -136,4 +137,42 @@ it('导入记录晚于导航加入目录时自动起播，不会停留在空播�
   state.hasMetadata = true
   await render()
   expect(state.playTalk).toHaveBeenCalledExactlyOnceWith('ui-test')
+})
+
+
+it('P44 imported-player route waits for delayed catalog metadata then starts exactly once', async () => {
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 0, max: 10 }), async turns => {
+    await act(async () => root.unmount())
+    state.activeSlug = null; state.hasMetadata = false; state.loading = true; state.playTalk.mockClear()
+    root = createRoot(host)
+    await render()
+    for (let n = 0; n < turns; n++) await render()
+    expect(state.playTalk).not.toHaveBeenCalled()
+    state.hasMetadata = true
+    await render()
+    expect(state.playTalk).toHaveBeenCalledExactlyOnceWith('ui-test')
+    state.activeSlug = 'ui-test'
+    await render()
+    expect(state.playTalk).toHaveBeenCalledTimes(1)
+  }), { numRuns: 30 })
+})
+
+it('P46 manual transcript scrolling remains in place across generated clock changes until explicit follow', async () => {
+  await fc.assert(fc.asyncProperty(fc.array(fc.integer({ min: 1, max: 39 }), { minLength: 1, maxLength: 10 }), async times => {
+    await act(async () => root.unmount())
+    state.activeSlug = 'ui-test'; state.hasMetadata = true; state.loading = false
+    state.currentIdx = 0; state.time = 1; state.visible = [0]; state.playing = true
+    root = createRoot(host)
+    await render(); await paint(); state.scrollToIndex.mockClear()
+    await act(async () => host.querySelector('.subtitle-scroll')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 200 })))
+    state.visible = [3]
+    for (const time of times) {
+      state.time = time; state.currentIdx = Math.floor(time / 10); now += 60000
+      await render(); await paint()
+      expect(state.scrollToIndex).not.toHaveBeenCalled()
+    }
+    await act(async () => host.querySelector<HTMLButtonElement>('.player-follow')!.click())
+    expect(state.scrollToIndex).toHaveBeenCalledWith(state.currentIdx, { align: 'center', behavior: 'auto' })
+    expect(host.querySelector('.player-follow')).toBeNull()
+  }), { numRuns: 30 })
 })

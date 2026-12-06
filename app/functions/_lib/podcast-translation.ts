@@ -12,7 +12,7 @@ interface TranscriptLine {
 interface Keyword { term: string; def: string }
 interface TranslationRow { i?: unknown; zh?: unknown }
 interface TranslationOutput { translations?: TranslationRow[] | Record<string, unknown>; keywords?: Keyword[] }
-type TranslationEnv = Pick<CfEnv, 'LING_API_KEY' | 'AI'>
+type TranslationEnv = Pick<CfEnv, 'LING_API_KEY' | 'AI' | 'CACHE'>
 
 const MAX_BATCH_LINES = 24
 const MAX_BATCH_CHARS = 6000
@@ -153,7 +153,7 @@ export async function translatePodcastSentences(
   }
   if (batch.length) batches.push(batch)
   const title = options.title ?? ''
-  const cache = env.LING_API_KEY ? getEdgeCache() : null
+  const cache = env.LING_API_KEY ? getEdgeCache(env) : null
   const results: Awaited<ReturnType<typeof translateBatch>>[] = new Array(batches.length)
   let next = 0
   const worker = async () => {

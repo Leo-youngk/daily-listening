@@ -5,6 +5,8 @@
  * - 使用官方 oEmbed 作为 100% 可用的元数据兜底，配合前端 YouTube IFrame 同步播放引擎确保任何链接必能导入学习
  */
 
+import { alignCaptionTranslations as alignZhToEn } from './caption-alignment'
+
 export interface YoutubeSentence {
   i: number
   start: number
@@ -308,25 +310,6 @@ async function fetchWatchPageCaptions(videoId: string): Promise<PlayerResponseSh
     // ignore fallback errors
   }
   return null
-}
-
-function alignZhToEn(enList: RawCue[], zhList: RawCue[]): YoutubeSentence[] {
-  return enList.map((en, idx) => {
-    let zh = ''
-    if (zhList.length) {
-      const overlapping = zhList.filter(z => z.start < en.end - 0.1 && z.end > en.start + 0.1)
-      if (overlapping.length) {
-        zh = overlapping.map(z => z.text).join('').replace(/\s+/g, ' ').trim()
-      }
-    }
-    return {
-      i: idx,
-      start: Number(en.start.toFixed(2)),
-      end: Number(en.end.toFixed(2)),
-      en: en.text,
-      zh,
-    }
-  })
 }
 
 export async function fetchYoutubeEpisode(videoId: string): Promise<YoutubeImportPayload> {

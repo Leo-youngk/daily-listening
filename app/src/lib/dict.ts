@@ -24,6 +24,7 @@ const CONTEXT_CACHE_LIMIT = 400
 const CONTEXT_CACHE_TTL = 1000 * 60 * 60 * 24 * 30
 
 const shardPromises = new Map<string, Promise<DictShard | null>>()
+const loadedShards = new Map<string, DictShard>()
 export const GENERAL_DICT_VERSION = 'ecdict-39cfb96'
 export const GENERAL_DICT_CACHE_NAME = `general-dict-${GENERAL_DICT_VERSION}`
 const generalShards = new Map<string, Promise<DictShard | null>>()
@@ -57,18 +58,19 @@ function loadShard(key: string): Promise<DictShard | null> {
   // 成功分片仍复用 Promise，失败后下一次查询会重新请求。
   void task.then(result => {
     if (result === null && shardPromises.get(key) === task) shardPromises.delete(key)
+    if (result) loadedShards.set(key, result)
   })
   return task
 }
 
 /** 取候选词条对应的本地词典条目；只下载候选涉及的分片 */
 export async function loadEntries(terms: string[]): Promise<Map<string, DictEntry>> {
-  const keys = new Set(terms.map(shardKey))
-  const shards = await Promise.all([...keys].map(loadShard))
+  const keys = [...new Set(terms.map(shardKey))]
+  if (keys.some(key => !loadedShards.has(key))) await Promise.all(keys.map(loadShard))
   const merged = new Map<string, DictEntry>()
-  for (const shard of shards) {
-    if (!shard) continue
-    for (const [term, entry] of Object.entries(shard.entries)) merged.set(term, entry)
+  for (const term of terms) {
+    const entry = loadedShards.get(shardKey(term))?.entries[term]
+    if (entry) merged.set(term, entry)
   }
   return merged
 }

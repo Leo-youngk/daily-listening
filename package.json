@@ -6,22 +6,26 @@
     "app"
   ],
   "scripts": {
-    "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "dev": "node --import tsx server.ts",
+    "start": "node --import tsx server.ts",
     "build": "npm run build --workspace=app",
     "lint": "npm run lint --workspace=app",
     "typecheck": "npm run typecheck --workspace=app",
     "test": "npm run test --workspace=app",
-    "preview": "NODE_ENV=production node server.ts",
-    "predev": "python scripts/build_lexicon.py"
+    "preview": "NODE_ENV=production node --import tsx server.ts",
+    "predev": "python scripts/build_lexicon.py",
+    "benchmark": "node --import tsx scripts/benchmarks/core.ts",
+    "test:properties": "npm run test --workspace=app -- -t 'P[0-9]+ '"
   },
   "dependencies": {
-    "@google/genai": "^3.7.0",
     "@types/compression": "^1.8.1",
     "@types/express": "^5.0.6",
     "compression": "^1.8.2",
     "express": "^5.3.0",
-    "fast-xml-parser": "^5.12.1",
     "tsx": "^4.23.15"
-  }
+  },
+  "devDependencies": {
+    "vite": "8.2.2"
+  },
+  "type": "module"
 }

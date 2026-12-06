@@ -4,7 +4,7 @@ import { searchYoutubeVideos } from '../../_lib/youtube-search'
 export const onRequestGet=async(context:CfPagesContext):Promise<Response>=>{
  const q=new URL(context.request.url).searchParams.get('q')?.trim().slice(0,160)??''
  if(!q)return jsonResp({results:[]})
- const cache=getEdgeCache()
+ const cache=getEdgeCache(context.env)
  const key=new Request(`${new URL(context.request.url).origin}/__cf_youtube_search/v1/${encodeURIComponent(q.toLowerCase())}`)
  const hit=await cache?.match(key)
  if(hit)return hit

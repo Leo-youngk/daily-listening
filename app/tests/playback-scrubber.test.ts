@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
@@ -103,4 +104,25 @@ describe('进度条真实控件交互', () => {
     await act(async () => render())
     expect(thumb().getAttribute('aria-valuenow')).toBe('105')
   })
+
+  it('P28 arbitrary drags resist clock updates and commit at most once or cancel without seeking', async () => {
+    await fc.assert(fc.asyncProperty(fc.array(fc.integer({ min: 1, max: 199 }), { minLength: 1, maxLength: 12 }), fc.boolean(), async (moves, cancel) => {
+      await act(async () => root.unmount())
+      player.clock.time = 0; player.seek.mockClear(); committed.mockClear()
+      root = createRoot(host)
+      await act(async () => render())
+      await pointer('pointerdown', 0)
+      for (const x of moves) {
+        await pointer('pointermove', x)
+        player.clock.time = 0.5
+        await act(async () => render())
+        expect(thumb().getAttribute('aria-valuenow')).toBe(String(x))
+        expect(player.seek).not.toHaveBeenCalled()
+      }
+      await pointer(cancel ? 'pointercancel' : 'pointerup', moves.at(-1)!)
+      expect(player.seek).toHaveBeenCalledTimes(cancel ? 0 : 1)
+      if (!cancel) expect(player.seek).toHaveBeenLastCalledWith(moves.at(-1))
+    }), { numRuns: 30 })
+  })
+
 })

@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    setupFiles: ['./tests/helpers/properties.ts'],
     include: ['tests/**/*.test.ts'],
   },
 })

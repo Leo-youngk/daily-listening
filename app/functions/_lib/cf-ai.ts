@@ -21,6 +21,9 @@ export interface CfEnv {
   GEMINI_API_KEY?: string
   GEMINI_MODEL?: string
   LING_API_KEY?: string
+  /** Node preview additionally checks DNS answers at every redirect hop. */
+  CHECK_PUBLIC_URL?: (url: URL) => Promise<void>
+  CACHE?: Pick<Cache, 'match' | 'put'>
 }
 
 export interface CfPagesContext {
@@ -43,7 +46,8 @@ export function jsonResp(body: unknown, status = 200, cacheSeconds = 0): Respons
   })
 }
 
-export function getEdgeCache(): Cache | null {
+export function getEdgeCache(env?: Pick<CfEnv, 'CACHE'>): Pick<Cache, 'match' | 'put'> | null {
+  if (env?.CACHE) return env.CACHE
   try {
     const c = (caches as unknown as { default?: Cache }).default
     return c ?? null
@@ -67,7 +71,7 @@ export async function overEdgeRateLimit(ip: string, bucketName: string, limit = 
 }
 
 function isPrivateHostOrIp(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
   if (
     h === 'localhost'
     || h.endsWith('.local')
@@ -82,7 +86,7 @@ function isPrivateHostOrIp(hostname: string): boolean {
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])]
-    if (a === 10 || a === 127 || a === 0) return true
+    if (a === 10 || a === 127 || a === 0 || a >= 224) return true
     if (a === 169 && b === 254) return true
     if (a === 172 && b >= 16 && b <= 31) return true
     if (a === 192 && b === 168) return true
@@ -94,7 +98,12 @@ function isPrivateHostOrIp(hostname: string): boolean {
     if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe8') || h.startsWith('fe9') || h.startsWith('fea') || h.startsWith('feb') || h.startsWith('ff')) {
       return true
     }
-    if (h.startsWith('::ffff:')) return isPrivateHostOrIp(h.slice(7))
+    // WHATWG URL serializes even dotted IPv4-mapped addresses into two hex words.
+    const mapped = /^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/.exec(h)
+    if (mapped) {
+      const hi = parseInt(mapped[1], 16), lo = parseInt(mapped[2], 16)
+      return isPrivateHostOrIp(`${hi >>> 8}.${hi & 255}.${lo >>> 8}.${lo & 255}`)
+    }
   }
   return false
 }
@@ -113,6 +122,21 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
     throw new Error('不支持访问内网或受限地址')
   }
   return parsed
+}
+
+/** Validate every hop; automatic redirects would bypass the initial address check. */
+export async function fetchPublicHttpUrl(rawUrl: string, init: RequestInit = {}, env?: Pick<CfEnv, 'CHECK_PUBLIC_URL'>): Promise<Response> {
+  let url = assertPublicHttpUrl(rawUrl)
+  for (let hop = 0; hop <= 5; hop++) {
+    await env?.CHECK_PUBLIC_URL?.(url)
+    const response = await fetch(url.toString(), { ...init, redirect: 'manual' })
+    const location = response.headers.get('location')
+    if (![301, 302, 303, 307, 308].includes(response.status) || !location) return response
+    await response.body?.cancel()
+    if (hop === 5) throw new Error('链接重定向次数过多')
+    url = assertPublicHttpUrl(new URL(location, url).toString())
+  }
+  throw new Error('链接重定向次数过多')
 }
 
 export async function generateGeminiText(

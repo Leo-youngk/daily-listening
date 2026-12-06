@@ -15,7 +15,7 @@ import type { CfPagesContext } from '../../_lib/cf-ai'
 import {
   CF_WHISPER_MODEL,
   DEFAULT_GEMINI_MODEL,
-  assertPublicHttpUrl,
+  fetchPublicHttpUrl,
   extractJsonFromText,
   jsonResp,
   overEdgeRateLimit,
@@ -75,14 +75,13 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       } else {
         const rawUrl = typeof body.audioUrl === 'string' ? body.audioUrl.trim() : ''
         if (!rawUrl) return jsonResp({ error: '请提供音频地址或本地音频文件' }, 400)
-        const safeUrl = assertPublicHttpUrl(rawUrl)
-        const upstream = await fetch(safeUrl.toString(), {
+        const upstream = await fetchPublicHttpUrl(rawUrl, {
           headers: {
             'User-Agent': 'DailyListeningPodcastClient/1.0',
             Range: `bytes=0-${MAX_AUDIO_BYTES - 1}`,
           },
-          redirect: 'follow',
-        })
+          signal: request.signal,
+        }, env)
         if (!upstream.ok) {
           return jsonResp({ error: `音频源拉取失败（HTTP ${upstream.status}）` }, 502)
         }
@@ -117,7 +116,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   }
 
   // 旧部署兼容路径；内置 Ling 时优先使用 Whisper + Ling。
-  if (!env.LING_API_KEY && env.GEMINI_API_KEY) {
+  if ((!env.LING_API_KEY || !env.AI) && env.GEMINI_API_KEY) {
     try {
       const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
       const b64 = uint8ToBase64(audioBytes)

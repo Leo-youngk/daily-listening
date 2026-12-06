@@ -1,0 +1,45 @@
+{
+  "scope": "8 targeted mutations, not a whole-repository mutation score",
+  "results": [
+    {
+      "mutation": "mapped-private-ip",
+      "test": "P07",
+      "killed_by_property": true
+    },
+    {
+      "mutation": "redirect-validation",
+      "test": "P09",
+      "killed_by_property": true
+    },
+    {
+      "mutation": "cancel-before-fetch",
+      "test": "P17",
+      "killed_by_property": true
+    },
+    {
+      "mutation": "full-vocabulary-cache-identity",
+      "test": "P16",
+      "killed_by_property": true
+    },
+    {
+      "mutation": "partial-audio-range-guard",
+      "test": "P12",
+      "killed_by_property": true
+    },
+    {
+      "mutation": "memory-cache-expiration",
+      "test": "P32",
+      "killed_by_property": true
+    },
+    {
+      "mutation": "context-aware-explanation-cache",
+      "test": "P39",
+      "killed_by_property": true
+    },
+    {
+      "mutation": "whitespace-caption-retention",
+      "test": "P21",
+      "killed_by_property": true
+    }
+  ]
+}

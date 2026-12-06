@@ -1,0 +1,12 @@
+EPUB: 已导入《EPUB audit》（2 章 · 20 词）
+EPUB chapters in DB: ['Dedication', 'Beginning']
+Markdown: 已导入《Progress Audit》（1 章 · 1.3k 词）
+Persisted scroll before leave: {'y': 900, 'max': 8947}
+Saved IndexedDB ratio: 0.10059237733318431
+After reopening: {'y': 900, 'max': 8947}
+After scrolling to 2600 and immediately leaving: {'y': 2600, 'max': 8947}
+Backup fixtures: {'books': 4, 'bookChapters': 7, 'notes': 1, 'customEpisodes': 1}
+Exported backup keys: ['format', 'version', 'exportedAt', 'cards', 'reviews', 'local', 'books', 'bookChapters', 'notes', 'episodes']
+Backup restored in a fresh browser context: {'readProgress': 0.29060020118475466, 'notes': 1, 'audioText': 'audit'}
+Immediately after mock YouTube pause: 播放
+UI after polling: 播放 Mock player playing: False

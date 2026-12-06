@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { act, createElement, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -94,4 +95,22 @@ it('切换主题刷新前可以立即保存当前真实音频位置，不等待�
     expect(flushProgress()).toBe(true)
     expect(loadProgress()['clock-test']).toMatchObject({ pos: 29.4, duration: 100 })
   } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+
+it('P29 arbitrary clock ticks within a sentence do not render the transcript, and progress flush uses the latest clock', async () => {
+  await fc.assert(fc.asyncProperty(fc.uniqueArray(fc.integer({ min: 1, max: 49 }), { minLength: 1, maxLength: 15 }), async times => {
+    const host = document.createElement('div'); document.body.append(host)
+    const root = createRoot(host)
+    try {
+      localStorage.clear()
+      await act(async () => root.render(createElement(PlayerProvider, null, createElement(Position), createElement(Controls))))
+      await act(async () => playTalk('clock-test'))
+      const before = transcriptRenders, audio = audios.at(-1)!
+      for (const time of times) await act(async () => { audio.currentTime = time; audio.dispatchEvent(new Event('timeupdate')) })
+      expect(transcriptRenders).toBe(before)
+      expect(flushProgress()).toBe(true)
+      expect(loadProgress()['clock-test'].pos).toBe(times.at(-1))
+    } finally { await act(async () => root.unmount()); host.remove() }
+  }), { numRuns: 30 })
 })

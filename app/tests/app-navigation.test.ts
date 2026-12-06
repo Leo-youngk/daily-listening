@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
@@ -90,4 +91,25 @@ it('展开条数和各页滚动位置一起保留', async () => {
   await route('/programs')
   expect(panel().querySelectorAll('.episode-row')).toHaveLength(80)
   expect(panel().scrollTop).toBe(1200)
+})
+
+
+it('P41 generated tab/player round trips retain the search and scroll position of the program list', async () => {
+  await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom('/words', '/me', '/talk/episode-12'), { minLength: 1, maxLength: 10 }), fc.integer({ min: 0, max: 3000 }), async (paths, scroll) => {
+    await route('/programs')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search(), 'episode 12')
+      search().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    panel().scrollTop = scroll
+    await act(async () => panel().dispatchEvent(new Event('scroll', { bubbles: true })))
+    for (const path of paths) {
+      await route(path)
+      expect(panel().style.display).toBe('none')
+      await route('/programs')
+      expect(search().value).toBe('episode 12')
+      expect(panel().scrollTop).toBe(scroll)
+      expect(panel().querySelectorAll('.episode-row')).toHaveLength(1)
+    }
+  }), { numRuns: 30 })
 })

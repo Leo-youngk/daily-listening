@@ -28,11 +28,11 @@ export interface ExtractedVocabItem {
 
 const L1_LIMIT = 200
 const L2_TTL_MS = 1000 * 60 * 60 * 24 * 30
-const l1Cache = new Map<string, unknown>()
+const l1Cache = new Map<string, { value: unknown; expiresAt: number }>()
 
-function setL1(key: string, value: unknown) {
+function setL1(key: string, value: unknown, expiresAt: number) {
   if (l1Cache.has(key)) l1Cache.delete(key)
-  l1Cache.set(key, value)
+  l1Cache.set(key, { value, expiresAt })
   if (l1Cache.size > L1_LIMIT) {
     const oldest = l1Cache.keys().next().value
     if (oldest !== undefined) l1Cache.delete(oldest)
@@ -40,11 +40,16 @@ function setL1(key: string, value: unknown) {
 }
 
 async function getCached<T>(key: string): Promise<T | null> {
-  if (l1Cache.has(key)) return l1Cache.get(key) as T
+  const memory = l1Cache.get(key)
+  if (memory && memory.expiresAt > Date.now()) {
+    l1Cache.delete(key); l1Cache.set(key, memory)
+    return memory.value as T
+  }
+  l1Cache.delete(key)
   try {
     const hit = await db.aiCache.get(key)
     if (hit && hit.expiresAt > Date.now()) {
-      setL1(key, hit.value)
+      setL1(key, hit.value, hit.expiresAt)
       return hit.value as T
     }
   } catch {
@@ -54,12 +59,18 @@ async function getCached<T>(key: string): Promise<T | null> {
 }
 
 async function putCached(key: string, value: unknown) {
-  setL1(key, value)
+  const expiresAt = Date.now() + L2_TTL_MS
+  setL1(key, value, expiresAt)
   try {
-    await db.aiCache.put({ key, value, expiresAt: Date.now() + L2_TTL_MS })
+    await db.aiCache.put({ key, value, expiresAt })
   } catch {
     // Cache failure never blocks UX
   }
+}
+
+async function contentCacheKey(namespace: string, input: unknown): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(input)))
+  return namespace + ':' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
 export function parseStreamedExplanation(raw: string): SentenceExplanation {
@@ -101,7 +112,7 @@ export async function explainSentenceStream(
   signal?: AbortSignal,
 ): Promise<SentenceExplanation> {
   const cleanSentence = req.sentence.trim()
-  const cacheKey = `explain:${cleanSentence}`
+  const cacheKey = await contentCacheKey('explain-v2', { ...req, sentence: cleanSentence })
   const cached = await getCached<SentenceExplanation>(cacheKey)
   if (cached) {
     onUpdate(cached, '')
@@ -177,7 +188,7 @@ export async function extractChapterVocab(
   req: { text: string; chapterTitle?: string; knownWords: string[]; limit?: number },
   signal?: AbortSignal,
 ): Promise<ExtractedVocabItem[]> {
-  const cacheKey = `vocab:${req.chapterTitle ?? ''}:${req.text.slice(0, 120)}:${req.text.length}`
+  const cacheKey = await contentCacheKey('vocab-v2', { ...req, knownWords: [...new Set(req.knownWords.map(w => w.toLowerCase()))].sort() })
   const knownSet = new Set(req.knownWords.map(w => w.toLowerCase()))
   const cached = await getCached<ExtractedVocabItem[]>(cacheKey)
   if (cached) {
@@ -228,9 +239,7 @@ export async function translatePodcastTranscript(
       const index = next++
       const group = groups[index]
       signal?.throwIfAborted()
-      const identity = JSON.stringify({title:req.title, sentences:group.map(({i,en})=>({i,en}))})
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
-      const key = 'podcast-zh-v2:' + Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
+      const key = await contentCacheKey('podcast-zh-v2', {title:req.title, sentences:group.map(({i,en})=>({i,en}))})
       let data = await getCached<BatchResult>(key)
       for (let attempt = 0; !data && attempt < 2; attempt++) {
         let retryable = true

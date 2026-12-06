@@ -51,8 +51,8 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   }
 
   const origin = new URL(request.url).origin
-  const cacheKey = new Request(`${origin}/__cf_explain/v1/${encodeURIComponent(sentence)}`)
-  const cache = getEdgeCache()
+  const cacheKey = new Request(`${origin}/__cf_explain/v2/${encodeURIComponent(JSON.stringify([sentence, surroundingContext, bookTitle]))}`)
+  const cache = getEdgeCache(context.env)
   if (cache) {
     const hit = await cache.match(cacheKey)
     if (hit) {

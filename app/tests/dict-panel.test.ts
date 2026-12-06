@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
@@ -56,4 +57,16 @@ it('点词直接显示中文，不调用 AI，主动解释期间仍可读取词�
   })))
   expect(state.lookupContext).toHaveBeenCalledOnce()
   expect(host.textContent).toContain('结合原句解释')
+})
+
+
+it('P30 changing tapped contexts always shows the dictionary without spending an AI request', async () => {
+  await fc.assert(fc.asyncProperty(fc.array(fc.string({ minLength: 1, maxLength: 100 }), { minLength: 1, maxLength: 15 }), async contexts => {
+    state.lookupContext.mockClear()
+    for (const sentence of contexts) {
+      await act(async () => root.render(createElement(DictPanel, { target: { ...target, sentence }, onClose() {} })))
+      expect(host.textContent).toContain('压缩机')
+      expect(state.lookupContext).not.toHaveBeenCalled()
+    }
+  }), { numRuns: 30 })
 })

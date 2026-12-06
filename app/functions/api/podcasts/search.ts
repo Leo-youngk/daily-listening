@@ -8,7 +8,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   const query = (url.searchParams.get('q') ?? '').trim().slice(0, 100)
   if (!query) return jsonResp({ results: [] })
 
-  const cache = getEdgeCache()
+  const cache = getEdgeCache(context.env)
   const cacheKey = new Request(`${url.origin}/__cf_pod_search/v2/${encodeURIComponent(query.toLowerCase())}`)
   let cached: { results: PodcastSearchResult[]; savedAt: number } | undefined
   try {

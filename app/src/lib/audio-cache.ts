@@ -91,6 +91,7 @@ export async function deleteAudio(cache: Cache, meta: AudioCacheMeta): Promise<v
 
 /** Range 结束位置包含在内；拒绝多段、倒序、零长度和超界请求。 */
 export function parseAudioRange(header: string | null, size: number): { start: number; end: number } | null {
+  if (!Number.isSafeInteger(size) || size <= 0) return null
   if (!header) return { start: 0, end: size - 1 }
   const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim())
   if (!match || (!match[1] && !match[2])) return null
@@ -123,6 +124,7 @@ export async function cachedAudioResponse(request: Request): Promise<Response | 
     if (!request.headers.has('Range')) return null
     const length = Number(first.headers.get('Content-Length'))
     if (!Number.isSafeInteger(length) || length <= 0) return null
+    if (range.start >= firstOffset + length) return null
     range.end = Math.min(range.end, firstOffset + length - 1)
   }
   const headers = new Headers({
@@ -134,7 +136,7 @@ export async function cachedAudioResponse(request: Request): Promise<Response | 
   if (meta.etag) headers.set('ETag', meta.etag)
   const partial = request.headers.has('Range')
   if (partial) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${meta.bytes}`)
-  if (request.method === 'HEAD') return new Response(null, { headers })
+  if (request.method === 'HEAD') return new Response(null, { status: partial ? 206 : 200, headers })
 
   let position = range.start
   // 初始片段已经被系统清掉时直接回落网络，不发出一个无法读取的 206。

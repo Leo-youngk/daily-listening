@@ -148,7 +148,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   const cacheKey = new Request(
     `${origin}/__lookup/${LOOKUP_CACHE_VERSION}/${encodeURIComponent(word)}/${wordIndex}/${encodeURIComponent(sentence)}`,
   )
-  const cache = getEdgeCache()
+  const cache = getEdgeCache(context.env)
   const cached = await cache?.match(cacheKey)
   if (cached) return cached
 

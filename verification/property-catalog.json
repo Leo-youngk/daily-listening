@@ -1,0 +1,232 @@
+[
+  {
+    "id": "P01",
+    "invariant": "interval index equals the old algorithm including nested, reversed and unordered cues",
+    "test": "app/tests/properties/captions.test.ts"
+  },
+  {
+    "id": "P02",
+    "invariant": "all supported sharing forms preserve every 11-character video ID and reject lookalike hosts",
+    "test": "app/tests/properties/captions.test.ts"
+  },
+  {
+    "id": "P03",
+    "invariant": "native transcript parsing retains the end of long videos and excludes accessibility labels",
+    "test": "app/tests/properties/captions.test.ts"
+  },
+  {
+    "id": "P04",
+    "invariant": "translation input keeps timestamps and nonconsecutive IDs; duplicate IDs are rejected",
+    "test": "app/tests/properties/captions.test.ts"
+  },
+  {
+    "id": "P05",
+    "invariant": "binary sentence lookup equals a linear specification on sorted finite timelines",
+    "test": "app/tests/properties/captions.test.ts"
+  },
+  {
+    "id": "P06",
+    "invariant": "unrestricted binary lookup has a reproducible counterexample: ordering is a required precondition",
+    "test": "app/tests/properties/captions.test.ts"
+  },
+  {
+    "id": "P07",
+    "invariant": "private IPv4 remains blocked under decimal, hex and IPv4-mapped IPv6 representations",
+    "test": "app/tests/properties/network.test.ts"
+  },
+  {
+    "id": "P08",
+    "invariant": "restricted hostnames cannot bypass checks using a final DNS dot",
+    "test": "app/tests/properties/network.test.ts"
+  },
+  {
+    "id": "P09",
+    "invariant": "no redirect hop to a private address is fetched",
+    "test": "app/tests/properties/network.test.ts"
+  },
+  {
+    "id": "P10",
+    "invariant": "audio proxy preserves byte ranges, validators, status, bytes and HEAD bodylessness",
+    "test": "app/tests/properties/network.test.ts"
+  },
+  {
+    "id": "P11",
+    "invariant": "every accepted audio range is bounded, inclusive and equal to a linear byte selection",
+    "test": "app/tests/properties/network.test.ts"
+  },
+  {
+    "id": "P12",
+    "invariant": "incomplete cached audio never returns a complete 200 response",
+    "test": "app/tests/properties/network.test.ts"
+  },
+  {
+    "id": "P13",
+    "invariant": "dictionary normalization is idempotent and phrase candidates are unique and contain the tapped token",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P14",
+    "invariant": "dictionary loading selects requested entries, shares successful fetches, and retries failed shards",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P15",
+    "invariant": "translating random missing subsets preserves IDs, English, timestamps, Chinese and bounded progress",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P16",
+    "invariant": "vocabulary cache uses the complete text instead of its 120-character prefix and length",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P17",
+    "invariant": "cancelled requests cause zero network calls, independent of retry budget",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P18",
+    "invariant": "metrics strip arbitrary extra content and reject every invalid numeric measure",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P19",
+    "invariant": "legacy backup merges progress by timestamp, unions favorites, and importing twice is idempotent",
+    "test": "app/tests/properties/storage.test.ts"
+  },
+  {
+    "id": "P20",
+    "invariant": "full backup round trips arbitrary binary audio, books and chapters without byte loss",
+    "test": "app/tests/properties/storage.test.ts"
+  },
+  {
+    "id": "P21",
+    "invariant": "refreshing imported captions preserves every existing Chinese line and uses one record",
+    "test": "app/tests/properties/storage.test.ts"
+  },
+  {
+    "id": "P22",
+    "invariant": "preview and production return identical contracts for malformed input and empty searches",
+    "test": "app/tests/properties/preview.test.ts"
+  },
+  {
+    "id": "P23",
+    "invariant": "preview preserves streaming explanations and audio Range/HEAD response semantics",
+    "test": "app/tests/properties/preview.test.ts"
+  },
+  {
+    "id": "P24",
+    "invariant": "bounded preview cache agrees with a timestamped reference model after arbitrary operations",
+    "test": "app/tests/properties/preview.test.ts"
+  },
+  {
+    "id": "P25",
+    "invariant": "local Gemini transcription remains available when Ling is configured without Workers AI",
+    "test": "app/tests/properties/preview.test.ts"
+  },
+  {
+    "id": "P26",
+    "invariant": "recognition always reveals Chinese before advancing, across generated save failures",
+    "test": "app/tests/review-known.test.ts"
+  },
+  {
+    "id": "P27",
+    "invariant": "generated next/previous walks preserve list order and never add browser history entries",
+    "test": "app/tests/word-flow.test.ts"
+  },
+  {
+    "id": "P28",
+    "invariant": "arbitrary drags resist clock updates and commit at most once or cancel without seeking",
+    "test": "app/tests/playback-scrubber.test.ts"
+  },
+  {
+    "id": "P29",
+    "invariant": "arbitrary clock ticks within a sentence do not render the transcript, and progress flush uses the latest clock",
+    "test": "app/tests/player-clock.test.ts"
+  },
+  {
+    "id": "P30",
+    "invariant": "changing tapped contexts always shows the dictionary without spending an AI request",
+    "test": "app/tests/dict-panel.test.ts"
+  },
+  {
+    "id": "P31",
+    "invariant": "transient caption errors retry once and completed Chinese never triggers another request",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P32",
+    "invariant": "memory and persisted AI cache both expire; changing the requested vocabulary limit changes identity",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P33",
+    "invariant": "podcast search deduplicates IDs, retains Apple share links when RSS is unavailable, and ignores unusable rows",
+    "test": "app/tests/properties/formats.test.ts"
+  },
+  {
+    "id": "P34",
+    "invariant": "YouTube search deduplicates valid importable videos and extracts JSON containing escaped braces",
+    "test": "app/tests/properties/formats.test.ts"
+  },
+  {
+    "id": "P35",
+    "invariant": "RSS parsing preserves every playable enclosure and converts HH:MM:SS durations",
+    "test": "app/tests/properties/formats.test.ts"
+  },
+  {
+    "id": "P36",
+    "invariant": "EPUB worker retains short spine chapters in their declared order, independent of archive order",
+    "test": "app/tests/properties/formats.test.ts"
+  },
+  {
+    "id": "P37",
+    "invariant": "strict distributed rate limiting has a counterexample: concurrent cache updates are not atomic",
+    "test": "app/tests/properties/formats.test.ts"
+  },
+  {
+    "id": "P38",
+    "invariant": "SSE decoding retains Chinese and parsed results across arbitrary UTF-8 byte boundaries",
+    "test": "app/tests/properties/client.test.ts"
+  },
+  {
+    "id": "P39",
+    "invariant": "explanation cache distinguishes surrounding context and book title",
+    "test": "app/tests/properties/preview.test.ts"
+  },
+  {
+    "id": "P40",
+    "invariant": "generated theme/system changes keep the canvas, controls and status bar synchronized",
+    "test": "app/tests/appearance.test.ts"
+  },
+  {
+    "id": "P41",
+    "invariant": "generated tab/player round trips retain the search and scroll position of the program list",
+    "test": "app/tests/app-navigation.test.ts"
+  },
+  {
+    "id": "P42",
+    "invariant": "browser fallback always releases its browser for full, partial and failed transcript panels",
+    "test": "app/tests/youtube-browser.test.ts"
+  },
+  {
+    "id": "P43",
+    "invariant": "book progress remains finite and bounded for out-of-range chapter and scroll inputs",
+    "test": "app/tests/properties/storage.test.ts"
+  },
+  {
+    "id": "P44",
+    "invariant": "imported-player route waits for delayed catalog metadata then starts exactly once",
+    "test": "app/tests/player-ui.test.ts"
+  },
+  {
+    "id": "P45",
+    "invariant": "stale examples never replace a newer word regardless of response completion order",
+    "test": "app/tests/word-flow.test.ts"
+  },
+  {
+    "id": "P46",
+    "invariant": "manual transcript scrolling remains in place across generated clock changes until explicit follow",
+    "test": "app/tests/player-ui.test.ts"
+  }
+]

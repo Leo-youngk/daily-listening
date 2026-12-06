@@ -3,7 +3,7 @@
  * 同源 CORS-Safe + Range 206 流式音频代理（彻底解决外部播客音频跨域与进度拖动）
  */
 import type { CfPagesContext } from '../../_lib/cf-ai'
-import { assertPublicHttpUrl } from '../../_lib/cf-ai'
+import { fetchPublicHttpUrl } from '../../_lib/cf-ai'
 
 async function proxyAudio(context: CfPagesContext, isHead: boolean): Promise<Response> {
   const { request } = context
@@ -11,18 +11,17 @@ async function proxyAudio(context: CfPagesContext, isHead: boolean): Promise<Res
   if (!rawUrl) return new Response('Missing url', { status: 400 })
 
   try {
-    const safeUrl = assertPublicHttpUrl(rawUrl)
     const headers = new Headers({ 'User-Agent': 'DailyListeningPodcastClient/1.0' })
     const range = request.headers.get('range')
     if (range) headers.set('Range', range)
     const ifRange = request.headers.get('if-range')
     if (ifRange) headers.set('If-Range', ifRange)
 
-    const upstream = await fetch(safeUrl.toString(), {
+    const upstream = await fetchPublicHttpUrl(rawUrl, {
       method: isHead ? 'HEAD' : 'GET',
       headers,
-      redirect: 'follow',
-    })
+      signal: request.signal,
+    }, context.env)
 
     const outHeaders = new Headers()
     for (const key of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {

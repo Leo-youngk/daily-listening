@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { initTheme, initViewport, setThemeAndReload } from '../src/lib/appearance'
 import { loadSettings, recordListen, saveProgress, saveSettings } from '../src/lib/storage'
@@ -168,4 +169,21 @@ it('键盘改变可视高度时更新外壳和弹层，重复事件合并到一�
   expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('480px')
   expect(document.documentElement.style.getPropertyValue('--app-top')).toBe('12px')
   expect(document.documentElement.style.getPropertyValue('--keyboard-inset')).toBe('308px')
+})
+
+
+it('P40 generated theme/system changes keep the canvas, controls and status bar synchronized', () => {
+  fc.assert(fc.property(fc.array(fc.record({ theme: fc.constantFrom('light' as const, 'dark' as const, 'auto' as const), systemDark: fc.boolean() }), { minLength: 1, maxLength: 30 }), changes => {
+    cleanup?.(); cleanup = initTheme()
+    for (const { theme, systemDark } of changes) {
+      media.matches = systemDark
+      saveSettings({ theme }); media.dispatchEvent(new Event('change'))
+      const dark = theme === 'dark' || (theme === 'auto' && systemDark)
+      expect(document.documentElement.dataset.theme).toBe(dark ? 'dark' : 'light')
+      expect(document.documentElement.classList.contains('dark')).toBe(dark)
+      expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(dark ? '#0B0B0C' : '#FFFFFF')
+      expect(document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')?.getAttribute('content')).toBe(dark ? 'black' : 'default')
+    }
+    cleanup(); cleanup = () => {}
+  }), { numRuns: 50 })
 })

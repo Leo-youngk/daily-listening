@@ -15,7 +15,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
     return jsonResp({ error: '请输入有效的 YouTube 视频链接（支持 youtube.com/watch、youtu.be、shorts）' }, 400)
   }
 
-  const cache = getEdgeCache()
+  const cache = getEdgeCache(context.env)
   const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v2/${videoId}`)
   if (cache) {
     const hit = await cache.match(cacheKey)

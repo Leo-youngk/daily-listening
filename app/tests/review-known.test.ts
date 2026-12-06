@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
@@ -68,4 +69,28 @@ it('保存失败时仍显示中文，重试成功后再继续', async () => {
   expect(host.querySelector('[role=alert]')).toBeNull()
   await click('下一个')
   expect(host.querySelector('.review-word')?.textContent).toBe('perceive')
+})
+
+
+it('P26 recognition always reveals Chinese before advancing, across generated save failures', async () => {
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 0, max: 3 }), async failures => {
+    await act(async () => root.unmount())
+    state.markKnown.mockReset()
+    for (let n = 0; n < failures; n++) state.markKnown.mockRejectedValueOnce(new Error('quota'))
+    state.markKnown.mockResolvedValue(undefined)
+    root = createRoot(host)
+    await act(async () => root.render(createElement(Review)))
+    await click('开始')
+    await click('认识')
+    expect(host.querySelector('.review-word')?.textContent).toBe('reluctant')
+    expect(host.querySelector('.review-meaning')?.textContent).toBe('不情愿的')
+    for (let n = 0; n < failures; n++) {
+      expect(host.querySelector('[role=alert]')).toBeTruthy()
+      await click('重试保存')
+    }
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    await click('下一个')
+    expect(host.querySelector('.review-word')?.textContent).toBe('perceive')
+    expect(host.querySelector('.review-meaning')).toBeNull()
+  }), { numRuns: 20 })
 })

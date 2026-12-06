@@ -1,0 +1,37 @@
+{
+  "node": "v24.22.3",
+  "platform": "linux",
+  "repetitions": 5,
+  "results": [
+    {
+      "path": "caption-alignment",
+      "rows": 569,
+      "beforeMs": 2.951656999999983,
+      "afterMs": 0.7284580000000176,
+      "speedup": 4.051924750637527
+    },
+    {
+      "path": "caption-alignment",
+      "rows": 10000,
+      "beforeMs": 158.47719700000016,
+      "afterMs": 12.111034999999902,
+      "speedup": 13.085355380444483
+    },
+    {
+      "path": "caption-alignment",
+      "rows": 30000,
+      "beforeMs": 1806.549033000003,
+      "afterMs": 44.06166799999846,
+      "speedup": 41.00046854785584
+    },
+    {
+      "path": "warm-dictionary-selection",
+      "fixture": "public/dict/co.json",
+      "shardEntries": 1087,
+      "clicks": 1000,
+      "beforeMs": 189.1678890000003,
+      "afterMs": 0.3624660000023141,
+      "speedup": 521.8914022247399
+    }
+  ]
+}
