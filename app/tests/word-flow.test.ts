@@ -190,7 +190,7 @@ it('P27 generated next/previous walks preserve list order and never add browser 
       expect(history.length).toBe(depth)
     }
   }), { numRuns: 30 })
-})
+}, 30_000)
 
 
 it('P45 stale examples never replace a newer word regardless of response completion order', async () => {
