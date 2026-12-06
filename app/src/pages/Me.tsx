@@ -181,7 +181,7 @@ function FavoritesSub() {
   return (
     <SubPage title="我的收藏">
       {items.length === 0 ? (
-        <p className="group group-empty">在播放页点 ♡ 收藏喜欢的节目</p>
+        <p className="group group-empty">还没有收藏</p>
       ) : (
         <div className="episode-list">
           {items.map(item => <TalkCard key={item.slug} item={item} showSeries />)}
