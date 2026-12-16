@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, ReactNode, SVGProps } from 'react'
 import {
   BookOpenIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, HeartIcon,
- MoonIcon, TargetIcon,
+ MoonIcon, TargetIcon, SparklesIcon,
 } from 'lucide-react'
 import { useCatalog, usePlayerActions } from '../store/PlayerContext'
 import { setThemeAndReload } from '../lib/appearance'
@@ -12,6 +12,8 @@ import { useCards } from '../hooks/useCards'
 import { navigate } from '../hooks/useHashRoute'
 import { isFinished, loadFavorites, loadProgress, loadStats, streakDays, saveSettings, loadSettings } from '../lib/storage'
 import TalkCard from '../components/TalkCard'
+import AiModelSettings from '../components/AiModelSettings'
+import { aiProfileLabel, loadAiProfile } from '../lib/ai-settings'
 import { IosLargeHeader } from '../components/ios/IosWidgets'
 import type { Settings } from '../lib/types'
 import { fmtBytes } from '../lib/format'
@@ -30,7 +32,7 @@ import {
   storageEstimate,
 } from '../lib/offline'
 
-type Sub = 'daily' | 'retention' | 'theme' | 'favorites' | 'offline' | 'about'
+type Sub = 'daily' | 'retention' | 'theme' | 'favorites' | 'offline' | 'about' | 'ai'
 type Icon = ComponentType<SVGProps<SVGSVGElement>>
 
 const DAILY_NEW = [10, 15, 20, 30]
@@ -173,6 +175,10 @@ function ThemeSub() {
       }} />
     </SubPage>
   )
+}
+
+function AiSub() {
+  return <SubPage title="AI 模型"><AiModelSettings /></SubPage>
 }
 
 function FavoritesSub() {
@@ -353,6 +359,7 @@ function MeHome() {
       </section>
 
       <div className="group me-group">
+        <Row icon={SparklesIcon} label="AI 模型" value={aiProfileLabel(loadAiProfile())} onClick={() => openSub('ai')} />
         <Row icon={BookOpenIcon} label="学习偏好" value={`${settings.dailyNew} 词 / 天`} onClick={() => setPreferencesOpen(true)} />
       </div>
       <Sheet open={preferencesOpen} onOpenChange={setPreferencesOpen}>
@@ -384,6 +391,7 @@ function MeHome() {
 }
 
 const SUBS: Record<Sub, ComponentType> = {
+  ai: AiSub,
   daily: DailySub,
   retention: RetentionSub,
   theme: ThemeSub,

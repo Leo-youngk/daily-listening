@@ -5,6 +5,7 @@
 import type { DictEntry, DictShard } from '../../../src/lib/lookup'
 import { normalizeTerm, shardKey } from '../../../src/lib/lookup'
 import type { CfPagesContext } from '../../_lib/cf-ai'
+import { aiProfileErrorResponse, generateOfficialText, selectAiProfile } from '../../_lib/ai-profile'
 import { extractJsonFromText, generateAiText, jsonResp, overEdgeRateLimit } from '../../_lib/cf-ai'
 
 interface ExtractedItem {
@@ -60,6 +61,8 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     return jsonResp({ error: '请求过于频繁，请稍后再试' }, 429)
   }
 
+  const profile = selectAiProfile(context.request, context.env)
+  if (profile instanceof Response) return profile
   const systemPrompt = [
     '你是资深英语阅读与六级/雅思词汇教练。从用户提供的英文篇章中挑选最有学习价值的中高级实词或地道词组（跳过基础初中词汇）。',
     '只输出严格合法的 JSON 对象，格式：',
@@ -75,7 +78,9 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   ].filter(Boolean).join('\n\n')
 
   try {
-    const raw = await generateAiText(context.env, systemPrompt, userPrompt, { maxTokens: 1600, jsonMode: true })
+    const raw = profile.kind === 'ling'
+      ? await generateOfficialText(profile, systemPrompt, userPrompt, { maxTokens: 1600, json: true, signal: context.request.signal })
+      : await generateAiText(context.env, systemPrompt, userPrompt, { maxTokens: 1600, jsonMode: true })
     const parsed = extractJsonFromText<{ items?: ExtractedItem[] }>(raw)
     const rawItems = Array.isArray(parsed?.items) ? parsed.items : []
     const cleaned = rawItems
@@ -102,6 +107,6 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
 
     return jsonResp({ items: enriched })
   } catch (error) {
-    return jsonResp({ error: error instanceof Error ? error.message : 'AI 提词失败，请重试' }, 502)
+    return aiProfileErrorResponse(error, 'AI 提词失败，请重试')
   }
 }

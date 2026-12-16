@@ -15,6 +15,7 @@ import { assertPublicHttpUrl, jsonResp } from './app/functions/_lib/cf-ai.ts'
 import { onRequestPost as lookupWord } from './app/functions/api/lookup.ts'
 import { onRequestPost as explain } from './app/functions/api/ai/explain-sentence.ts'
 import { onRequestPost as extract } from './app/functions/api/ai/extract-vocab.ts'
+import { onRequestGet as aiProfiles } from './app/functions/api/ai/profiles.ts'
 import { onRequestPost as translate } from './app/functions/api/ai/translate-podcast.ts'
 import { onRequestPost as transcribe } from './app/functions/api/ai/transcribe-podcast.ts'
 import { onRequestPost as metrics } from './app/functions/api/ui-metrics.ts'
@@ -31,6 +32,7 @@ const routes: Record<string, (context: CfPagesContext) => Promise<Response>> = {
   'POST /api/ai/explain-sentence': explain,
   'POST /api/ai/extract-vocab': extract,
   'POST /api/ai/translate-podcast': translate,
+  'GET /api/ai/profiles': aiProfiles,
   'POST /api/ai/transcribe-podcast': transcribe,
   'POST /api/ui-metrics': metrics,
   'GET /api/podcasts/search': searchPodcasts,
@@ -83,6 +85,8 @@ export function createApp(overrides: Partial<CfEnv> = {}) {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
     LING_API_KEY: process.env.LING_API_KEY,
+    LING_OFFICIAL_API_KEY: process.env.LING_OFFICIAL_API_KEY,
+    LING_OFFICIAL_MODELS: process.env.LING_OFFICIAL_MODELS,
     TRANSLATION_PROVIDER: process.env.TRANSLATION_PROVIDER,
     TRANSLATION_API_BASE_URL: process.env.TRANSLATION_API_BASE_URL,
     TRANSLATION_MODEL: process.env.TRANSLATION_MODEL,

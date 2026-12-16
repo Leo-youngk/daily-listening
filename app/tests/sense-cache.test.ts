@@ -55,6 +55,15 @@ describe('上下文判义缓存', () => {
     expect(senseCacheKeyOf(PLAY_OUT)).toMatch(/^v4\|/)
   })
 
+  it('切换模型后不会把原有配置的上下文判义当成当前模型的答案', async () => {
+    const fetchMock = mockFetch(AI_RESULT)
+    await lookupContext(PLAY_OUT, new AbortController().signal)
+    expect(readCachedSense(senseCacheKeyOf(PLAY_OUT, 'legacy'))).toBeNull()
+    localStorage.setItem('dtl.ai-profile.v1', 'legacy')
+    await lookupContext(PLAY_OUT, new AbortController().signal)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('成功结果立刻落缓存，同句同位置不再发请求', async () => {
     const fetchMock = mockFetch(AI_RESULT)
     const first = await lookupContext(PLAY_OUT, new AbortController().signal)

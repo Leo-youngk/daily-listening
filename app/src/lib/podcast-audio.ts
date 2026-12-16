@@ -14,3 +14,11 @@ export function audioMimeType(value: unknown): string {
 export function base64AudioTooLarge(payload: string): boolean {
   return payload.length > Math.ceil(MAX_TRANSCRIPTION_AUDIO_BYTES / 3) * 4
 }
+
+/** Absolute byte and presentation-time cursor for the same remote MP3 variant. */
+export interface RemoteAsrCursor {
+  byteOffset: number
+  timeOffset: number
+  sourceSize?: number
+  etag?: string
+}

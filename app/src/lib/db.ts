@@ -1,3 +1,4 @@
+import type { RemoteAsrCursor } from './podcast-audio'
 /**
  * 背词数据存 IndexedDB（Dexie）。
  *
@@ -129,7 +130,7 @@ export interface CustomEpisodeRecord {
   audioUrl: string
   /** 若为导入的 YouTube 视频，保存 11 位视频 ID，支持内嵌视频同步播放与原生字幕精听 */
   youtubeId?: string
-  captionSource?: 'track' | 'panel' | 'publisher'
+  captionSource?: 'track' | 'panel' | 'publisher' | 'rss' | 'asr'
   /** 若为本地上传的音频文件，直接持久化 Blob */
   localAudioBlob?: Blob
   localAudioMime?: string
@@ -144,6 +145,7 @@ export interface CustomEpisodeRecord {
   timestampsUnaligned?: boolean
   /** 分段转写已覆盖到的音频秒数（支持断点续传） */
   asrCoveredSec?: number
+  asrRemoteCursor?: RemoteAsrCursor
   sourceRevision?: string
   addedAt: number
   updatedAt: number

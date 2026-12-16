@@ -2,6 +2,7 @@
  * Cloudflare Pages Function: POST /api/ai/explain-sentence
  * 长难句语法拆解与中文意译（支持 SSE 流式输出 + JSON 输出；Gemini REST / Workers AI 自动双引擎）
  */
+import { aiProfileErrorResponse, generateOfficialText, officialTextResponse, readCompatibleText, selectAiProfile } from '../../_lib/ai-profile'
 import type { CfPagesContext } from '../../_lib/cf-ai'
 import {
   DEFAULT_GEMINI_MODEL,
@@ -50,8 +51,10 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     return jsonResp({ error: '请求过于频繁，请稍后再试' }, 429)
   }
 
+  const profile = selectAiProfile(request, env)
+  if (profile instanceof Response) return profile
   const origin = new URL(request.url).origin
-  const cacheKey = new Request(`${origin}/__cf_explain/v2/${encodeURIComponent(JSON.stringify([sentence, surroundingContext, bookTitle]))}`)
+  const cacheKey = new Request(`${origin}/__cf_explain/v3/${profile.kind === 'ling' ? encodeURIComponent(profile.model) : 'legacy'}/${encodeURIComponent(JSON.stringify([sentence, surroundingContext, bookTitle]))}`)
   const cache = getEdgeCache(context.env)
   if (cache) {
     const hit = await cache.match(cacheKey)
@@ -77,20 +80,31 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     if (cache) context.waitUntil(cache.put(cacheKey, jsonResp({ raw, parsed }, 200, 86400)))
   }
   const workersExplanation = async () => {
-    const raw = await generateAiText(env, SYSTEM_PROMPT, userPrompt, { maxTokens: 1200, skipGemini: wantStream })
+    const raw = profile.kind === 'ling'
+      ? await generateOfficialText(profile, SYSTEM_PROMPT, userPrompt, { maxTokens: 1200, signal: request.signal })
+      : await generateAiText(env, SYSTEM_PROMPT, userPrompt, { maxTokens: 1200, skipGemini: wantStream })
     const parsed = parseDelimitedExplanation(raw)
     if (!parsed.translation && !parsed.backbone) throw new Error('AI 未返回有效解析，请重试')
     saveExplanation(raw, parsed)
     return { raw, parsed }
   }
 
-  if (wantStream && env.GEMINI_API_KEY) {
+  if (wantStream && (profile.kind === 'ling' || env.GEMINI_API_KEY)) {
     const model = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL
-    const upstream = await fetch(
+    let upstream: Response | null = null
+    if (profile.kind === 'ling') {
+      try {
+        upstream = await officialTextResponse(profile, SYSTEM_PROMPT, userPrompt, {
+          maxTokens: 1200, signal: request.signal, stream: true,
+        })
+      } catch (error) {
+        return aiProfileErrorResponse(error, '百灵官方解析失败，请重试')
+      }
+    } else upstream = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]),
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
@@ -119,12 +133,12 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
               for (const line of lines) {
                 if (!line.startsWith('data:')) continue
                 const rawJson = line.slice(5).trim()
-                if (!rawJson) continue
+                if (!rawJson || rawJson === '[DONE]') continue
                 try {
                   const chunk = JSON.parse(rawJson) as {
                     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
                   }
-                  const delta = chunk.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? ''
+                  const delta = profile.kind === 'ling' ? readCompatibleText(chunk) : chunk.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? ''
                   if (delta) {
                     fullText += delta
                     controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`))
@@ -140,6 +154,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
             saveExplanation(fullText, parsed)
           } catch {
             try {
+              if (profile.kind === 'ling') throw new Error('百灵官方没有返回有效解析')
               if (!request.signal.aborted) {
                 const { parsed } = await workersExplanation()
                 controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', parsed })}\n\n`))
@@ -173,7 +188,6 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     }
     return jsonResp({ parsed })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'AI 解析失败，请重试'
-    return jsonResp({ error: message }, 502)
+    return aiProfileErrorResponse(error, 'AI 解析失败，请重试')
   }
 }
