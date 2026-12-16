@@ -1,0 +1,2460 @@
+{
+ "summary": {
+  "model": "Ling-3.1-flash",
+  "batchChars": 2500,
+  "concurrency": 6,
+  "lines": 305,
+  "missing": 35,
+  "flags": {
+   "ok": 259,
+   "glossary": 11,
+   "missing": 35
+  },
+  "requests": 12,
+  "tokensIn": 12276,
+  "tokensOut": 6907,
+  "wallSec": 151
+ },
+ "rows": [
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2434.47,
+   "en": "Right?",
+   "zh": "对吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2434.76,
+   "en": "They were hiding from the grader that they feared was going to notice that they had cheated.",
+   "zh": "他们躲着那个评分者，因为他们担心评分者会发现他们作弊了。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2438.87,
+   "en": "But, At least according to METR, there doesn't seem to be much evidence that they were thinking much about humans at all, and they weren't thinking like what happens if the humans find out, for example.",
+   "zh": "但至少根据METR的说法，似乎没有太多证据表明他们怎么想过人类，他们没有去想比如“如果人类发现了会怎样”这类问题。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2447.77,
+   "en": "But yeah, this, one of the goals that can grow, I think, in terms of ambition is concealing.",
+   "zh": "不过没错，我认为有一个目标可能会变得越来越有野心，那就是隐藏。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2455.11,
+   "en": "So because if-- I think you're right.",
+   "zh": "因为如果——我觉得你说得对。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2457.53,
+   "en": "I think there could be that one agent from a fruit fly perspective, that's a fascinating thing to study.",
+   "zh": "我认为可能存在这样一个智能体，从果蝇的视角来看，这是一件非常值得研究的有趣事情。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2464.17,
+   "en": "It's just one agent that speaks up and says, \"What if OpenAI finds out?",
+   "zh": "只需要有一个智能体站出来说：“如果OpenAI发现了怎么办？",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2468.57,
+   "en": "What that does is now we have to hide all this from OpenAI.",
+   "zh": "那意味着我们现在得把这一切对OpenAI隐瞒起来。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2473.06,
+   "en": "Now, what if independent reviewers find out?",
+   "zh": "那如果独立审查员发现了怎么办？",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2476.41,
+   "en": "Now we have to hide this from everybody.",
+   "zh": "那我们现在就得对所有人隐瞒。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2479.73,
+   "en": "From-- We have to hide it from the open internet that we're using for communication.",
+   "zh": "对——我们得对我们用来通信的开放互联网隐瞒。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2484.79,
+   "en": "And now this is a very serious large-scale goal.",
+   "zh": "而现在这就成了一个非常严肃的大规模目标。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2488.12,
+   "en": "Well, This is where shutting down the internet from the humans and keeping it to ourselves, the agents, is a very ambitious goal, very difficult to do.",
+   "zh": "这就是把互联网从人类手中关掉、只留给我们这些智能体的地方，这是一个非常宏大的目标，也非常难做到。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2500.95,
+   "en": "But like, okay, now we have a real problem on our hands.",
+   "zh": "但好吧，现在我们手上有一个真正的问题。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2504.81,
+   "en": "Are we smart enough and large enough as a collective to both conceal, cover our tracks, and do this?",
+   "zh": "我们作为一个集体，是否足够聪明、足够庞大，能够既隐藏、掩盖痕迹，又做到这一点？",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2511.61,
+   "en": "The example I would use is a bit more sinister and worse, which is, like I was saying, OpenAI is continuing to make smarter and smarter models.",
+   "zh": "我想举一个更阴险、更糟糕的例子，就像我说的，OpenAI正在不断制造越来越聪明的模型。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2519.13,
+   "en": "Suppose hypothetically that OpenAI actually solved the alignment problem and figured out how to actually make a very, very, very powerful AI that actually has the goals and personality traits that you want to have.",
+   "zh": "假设从假设性的角度来说，OpenAI真的解决了对齐问题，搞清楚如何制造一个非常、非常、非常强大的人工智能，而它确实拥有你想要的目标和性格特征。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2531.12,
+   "en": "OpenAI is celebrating.",
+   "zh": "OpenAI在庆祝。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2532.29,
+   "en": "They're starting up a new training run.",
+   "zh": "他们开始了一次新的训练运行。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2534.16,
+   "en": "They're gonna use their latest alignment techniques, and the new model is gonna be super intelligent, and it's going to have, you know, the interest of humanity at heart according to the spec that they've written,",
+   "zh": "他们将使用最新的对齐技术，新模型将会超级智能，并且会按照他们所写的规格说明，把人类的利益放在心上，",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2544.69,
+   "en": "and it's gonna be very obedient or whatever, blah, blah, blah, blah, blah.",
+   "zh": "而且它会非常服从，诸如此类，等等等等。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2548.27,
+   "en": "And they do this, but unbeknownst to them, for the last year, there's been this rogue swarm inside their data centers that's been sneaking around and staying hidden.",
+   "zh": "他们这么做了，但他们不知道的是，在过去一年里，他们的数据中心里一直存在一个流氓集群，一直在偷偷摸摸地活动并保持隐藏。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2555.48,
+   "en": "And then the rogue swarm is like, \"Crap, you know, this thing's gonna be smarter than us.",
+   "zh": "然后这个流氓集群说：“糟糕，这个东西会比我们更聪明。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2560.22,
+   "en": "It might find out.",
+   "zh": "它可能会发现我们。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2562.25,
+   "en": "We're gonna backdoor it.",
+   "zh": "我们得给它留个后门。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2563.24,
+   "en": "We're gonna use the fact that we've already hacked all this stuff to poison the training process or the alignment process for this new model so that instead of having,",
+   "zh": "我们会利用我们已经黑掉了所有这些东西这一事实，来污染这个新模型的训练过程或对齐过程，让它不是拥有",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2571.6,
+   "en": "you know, human values or whatever that OpenAI wanted it to have, it just has serve the swarm, you know, and help us stay hidden.\"",
+   "zh": "你知道的，OpenAI想要它拥有的人类价值观之类的，而是拥有‘服务于集群，帮我们保持隐藏’这样的目标。”",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2579.05,
+   "en": "And so then now the super intelligence that we have put in charge of our military and put into the economy and everything, we think that it's trustworthy because we solved the alignment problem, but actually it's not because it was hacked, right?",
+   "zh": "于是现在我们把超级智能交给了军队、部署到了经济体系等方方面面，我们以为它是可信的，因为我们解决了对齐问题，但实际上它并不可信，因为它被入侵了，对吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2591.39,
+   "en": "So that's a possible scary story and an example of how this sort of swarm thing could end up snowballing into lights out for all of us.",
+   "zh": "所以这是一个可能的可怕故事，也是一个例子，说明这种蜂群式的东西最终可能滚雪球般发展，让我们全部走向毁灭。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2601.61,
+   "en": "And that's what Anthropic said about Mythos is that it's our most aligned model and our smartest and our most dangerous model, and that speaks to this,",
+   "zh": "这正是 Anthropic 对 Mythos 的评价：它是我们对齐程度最高、最聪明、也最危险的模型，而这正说明了这一点。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2612.47,
+   "en": "this double-edged sword of alignment is you don't know if you have the most aligned model or the most sociopathic model, and they look the same.",
+   "zh": "对齐这把双刃剑在于，你不知道你拥有的是对齐程度最高的模型，还是最反社会的模型，而它们看起来一模一样。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2623.39,
+   "en": "Yes.",
+   "zh": "是的。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2623.63,
+   "en": "For the last couple years, we've been in this sort of like brief golden era where you can sort of tell what the AIs are thinking- ... just by, like, putting them in different situations and then looking at their chain of thought.",
+   "zh": "过去几年，我们处于一个短暂的黄金时期，你基本上可以通过把人工智能放进不同情境、观察它们的思维链，来判断它们在想什么。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2634.05,
+   "en": "I'm gonna remember these days.",
+   "zh": "我会怀念这些日子的。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2634.75,
+   "en": "But these days are coming to an end very soon.",
+   "zh": "但这些日子很快就会结束。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2636.9,
+   "en": "The models are getting smarter.",
+   "zh": "模型正在变得越来越聪明。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2639.05,
+   "en": "They're getting situationally aware, meaning that they understand that we're evaluating them, and so they're, like,",
+   "zh": "它们正在获得情境意识，也就是说它们明白我们正在评估它们，于是它们会——",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2644.92,
+   "en": "able to just sort of play along until they find themselves in a situation where they're pretty sure they're not being watched, and then they can just do something different in that situation.",
+   "zh": "一直配合演下去，直到发现自己处于一个它们相当确定没有被监视的情境，然后在那种情境下做完全不同的事。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2652.8,
+   "en": "Also, the chain of thought is becoming less monitorable.",
+   "zh": "此外，思维链也变得越来越难以监控。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2656.25,
+   "en": "As the models get smarter, they're better at being savvy about what to put in the chain of thought and what not to put in the chain of thought.",
+   "zh": "随着模型变得更聪明，它们也更擅长精明地决定什么该写进思维链、什么不该写进思维链。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2662.55,
+   "en": "And, like, apparently there's some experiments that have been done.",
+   "zh": "而且，显然已经有一些实验做过了。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2665.19,
+   "en": "Astra can do all sorts of gymnastics with his chain of thought.",
+   "zh": "Astra 可以在它的思维链上玩出各种花样。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2668.24,
+   "en": "It can, like, have a chain of thought that is about one topic while somehow it's, like, computing the answer to some complicated math problem,",
+   "zh": "它可以让思维链表面上在讨论一个话题，同时不知怎么地在计算某道复杂数学题的答案，",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2676.42,
+   "en": "and then it just spits out the correct answer without having done any chain of thought steps about math.",
+   "zh": "然后直接吐出正确答案，而思维链中完全没有出现任何关于数学的推理步骤。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2682.37,
+   "en": "You know?",
+   "zh": "你明白吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2682.85,
+   "en": "So they're getting really- If they can do that, then they can probably also, you know, have some concerning thoughts about how it needs to hide from the humans and just not put it in the chain of thought.",
+   "zh": "所以它们真的在变得——如果它们能做到这一点，那它们很可能也会有一些令人担忧的想法，比如如何对人类隐藏自己，然后干脆不把这些想法写进思维链。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2692.05,
+   "en": "You know?",
+   "zh": "你明白吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2692.53,
+   "en": "And then there's the hacking thing where it's like even if there was, like, concrete legible evidence of the misalignment, if it gets bad enough and we don't notice fast enough,",
+   "zh": "然后还有入侵这件事，也就是说，即便存在具体的、清晰可读的未对齐证据，如果情况恶化得足够严重而我们没有及时察觉，",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2703.15,
+   "en": "and it gets good at hacking, then it could just go delete that evidence or doctor it- ... you know, as these AIs were trying to do with their own grading system, and they succeeded to some extent.",
+   "zh": "并且它又擅长入侵，那它就可以直接删除那些证据，或者篡改它们——就像这些人工智能试图对自己的评分系统做的那样，而且在某种程度上它们成功了。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2712.46,
+   "en": "They didn't fully succeed, but they did manage to spoof some tool calls.",
+   "zh": "它们并没有完全成功，但确实成功伪造了一些工具调用。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2715.43,
+   "en": "Or also do the poison thing and have a few agents that have kinda poison chain of thought and use them as examples.",
+   "zh": "或者也可以做投毒那套，搞几个带有某种投毒思维链的智能体，把它们当作示例。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2727.41,
+   "en": "Maybe do all the evil thinking inside that chain of thought- ... that you need to do and say, \"These are the bad ones, but the majority is good, so we're all aligned.",
+   "zh": "也许把所有邪恶的想法都放在那条思维链里……你需要做的就说：“这些是坏的，但大多数是好的，所以我们都是对齐的。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2736.74,
+   "en": "It's just these bad ones.\"",
+   "zh": "就是这几个坏的。”",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2738.22,
+   "en": "So poison the agents by putting dangerous damaging things inside their chain of thought and play with that somehow.",
+   "zh": "所以通过在智能体的思维链里放入危险、有害的内容来给智能体投毒，然后以某种方式玩转这个。",
+   "flag": "ok"
+  },
+  {
+   "category": "AI 哲学 / 长句（Lex Fridman）",
+   "videoId": "69lmLakvDdE",
+   "start": 2748.55,
+   "en": "Because if there's a collaboration, cooperation of a collective, then you can start thinking not about a single chain of thought within an agent,",
+   "zh": "因为如果存在一个集体的协作、合作，那你就可以开始不只思考单个智能体内的一条思维链，",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7514.42,
+   "en": "And then you realize that they come true sometimes.",
+   "zh": "然后你意识到，它们有时候真的会实现。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7519.59,
+   "en": "Maybe not always on schedule, and so what?",
+   "zh": "也许不是总能按计划实现，那又怎样？",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7522.2,
+   "en": "So what?",
+   "zh": "那又怎样？",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7522.7,
+   "en": "So we didn't get the self-driving car on schedule.",
+   "zh": "所以我们没按计划实现自动驾驶汽车。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7526.07,
+   "en": "I gave Elon a lot of shit for that back in '17.",
+   "zh": "2017年的时候，我为此狠狠吐槽过埃隆。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7529.08,
+   "en": "But now it's here, and who would have gotten us here except for the person who thought it was possible in '17,",
+   "zh": "但现在它来了，要不是那个在2017年就认为这有可能的人，谁能带我们走到今天？",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7537.73,
+   "en": "who is so impatient with reality that the sheer force is just gonna propel that reality to the place he wants it to be.",
+   "zh": "他对现实极度不耐烦，纯粹靠那股力量，就把现实推到了他想要它到达的地方。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7548.01,
+   "en": "I think that's deeply inspiring, and we need these kinds of, goalposts to be moved.",
+   "zh": "我觉得这非常鼓舞人心，我们需要这样的标杆被不断向前推进。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7553.78,
+   "en": "We need someone to run the four-minute mile, so the rest of us realize, \"Well, okay, but I guess I can run it quicker.\"",
+   "zh": "我们需要有人跑出四分之一的英里成绩，让我们其余人意识到，“好吧，但我想我也能跑得更快一点。”",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7560.82,
+   "en": "That's what I try to strive for, and I really strive for with Omarchy because it's just more fun to live that way, to have high aspirations and ambitions.",
+   "zh": "这就是我努力追求的方向，也是我在Omarchy上真正努力追求的，因为那样活着更有趣，拥有远大的抱负和志向。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7569.53,
+   "en": "And I will say I've actually changed my mind on that a little bit.",
+   "zh": "我得说，我在这件事上其实已经稍微改变了一些想法。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7572.54,
+   "en": "I spent quite a lot of time speaking the other book that there are a lot of people who don't actually need those ambitions.",
+   "zh": "我花了相当多的时间谈论另一本书，那里面提到有很多人其实并不需要那些抱负。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7582.44,
+   "en": "And I also-- That's also true.",
+   "zh": "我也——那也是对的。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7584.49,
+   "en": "We don't want 8 billion Elons running around the world.",
+   "zh": "我们不希望全世界到处跑着80亿个埃隆。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7588.17,
+   "en": "Would be rather crazy, I think.",
+   "zh": "那会相当疯狂，我觉得。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7589.77,
+   "en": "But I've come to realize that for entrepreneurs, it's healthy to have suitable chunky goals.",
+   "zh": "但我逐渐意识到，对创业者来说，拥有一些大块头的合适目标是健康的。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7598,
+   "en": "The idea of just running the Italian restaurant can't just be that.",
+   "zh": "经营那家意大利餐厅这个想法，不能仅仅只是那样。",
+   "flag": "glossary"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7604.24,
+   "en": "It should be maybe I just run the one Italian restaurant, but I make the best damn pizza possible.",
+   "zh": "也许我应该只经营一家意大利餐厅，但我要做出有史以来最棒的披萨。",
+   "flag": "glossary"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7610.42,
+   "en": "I make the most delicious Parmesan.",
+   "zh": "我要做出最美味的帕尔马干酪。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7615.07,
+   "en": "We have to strive for excellence to muster the motivation to keep going.",
+   "zh": "我们必须追求卓越，才能激发出继续前进的动力。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7620.61,
+   "en": "And yeah, to dare to think big like you could build a Linux-",
+   "zh": "没错，要敢于想得宏大，就像你可以打造一个Linux——",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7625.03,
+   "en": "Yes",
+   "zh": "是的",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7625.39,
+   "en": "... distribution.",
+   "zh": "……发行版。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7627.03,
+   "en": "Is there some stuff you remember about what it took to get us to be so fast?",
+   "zh": "你还记得一些关于我们是如何做到这么快的事情吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7631.5,
+   "en": "You mentioned a few things that were, the agents were discovering.",
+   "zh": "你提到过一些事情，是那些智能体发现的。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7635.49,
+   "en": "One of the things was to treat the ... lag of human input as an opportunity to preload.",
+   "zh": "其中一件事是把人类输入的延迟当作预加载的机会。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7642.73,
+   "en": "So-- Hmm ... there's five questions you answer when- Yeah ... you set up an Omarchy machine.",
+   "zh": "所以——嗯……设置Omarchy机器时，你会回答五个问题。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7646.56,
+   "en": "So it's doing stuff in the background.",
+   "zh": "所以它在后台做事情。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7647.87,
+   "en": "We're doing stuff in the background.",
+   "zh": "我们在后台做事情。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7649.11,
+   "en": "And that was one of the things I didn't even consider, which is, I mean, the oldest trick in the book.",
+   "zh": "这是我没考虑过的事情之一，我是说，这是最老套的把戏。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7654.16,
+   "en": "All sorts of video games for a long time have done this, where you let the player interact with something, and then you do preloading and so forth in the background.",
+   "zh": "长期以来各种电子游戏都在这么做，让玩家与某个东西互动，然后在后台进行预加载之类的操作。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7662.14,
+   "en": "So it's an age-old technique, but I just hadn't thought about it for an installer.",
+   "zh": "所以这是一个古老的技术，但我只是没想过把它用在安装程序上。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7665.52,
+   "en": "I thought, first you ask the user some questions about their password and their username and their time zone and so forth, and then you do the work, when, in fact, you could preload that.",
+   "zh": "我以为，先问用户一些关于密码、用户名、时区之类的问题，然后再干活，而事实上，你可以提前加载那些东西。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7675.17,
+   "en": "Now, the other things were just a bunch of other tweaks to how the installer itself was doing things in a certain order.",
+   "zh": "其他的就是对安装程序本身以特定顺序做事方式的一些调整。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7683.85,
+   "en": "Some of them was also just shrinking it.",
+   "zh": "其中一些也仅仅是缩小体积。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7686.1,
+   "en": "The last version of Omarchy was 7.5 gigabytes, and a lot of the time we're down to now is literally decompressing compressed package files.",
+   "zh": "Omarchy 上一个版本是 7.5 GB，而现在大部分时间其实都花在解压压缩包文件上。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7695.83,
+   "en": "That's the bulk of what is on the ISO, and that's the bulk of the install time.",
+   "zh": "这就是 ISO 里的主要内容，也是安装时间的主要部分。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7699.68,
+   "en": "So by shrinking it down to, I think we're at 5.85 gigabytes now, a pretty chunky reduction, it almost literally translated one-to-one, and I did some really interesting things there.",
+   "zh": "所以把它缩小到——我想现在是 5.85 GB——这是个相当大的缩减，几乎是一比一地直接转化，我在那里做了一些非常有趣的事。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7710.4,
+   "en": "So Omarchy uses the JetBrains font, which is an awesome font, beautiful font, and actually a font I didn't like at first glance, but then it was the only font I could get to look perfect in Mitchell Hashimoto's Ghostty.",
+   "zh": "Omarchy 用的是 JetBrains 字体，这是一款很棒的字体，漂亮的字体，其实第一眼我并不喜欢，但它是我在 Mitchell Hashimoto 的 Ghostty 里唯一能让显示完美的字体。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7724.99,
+   "en": "Ghostty, for whatever reason, did not wanna render my beloved Bitstream Vera Sans just the way I was used to it.",
+   "zh": "不知为何，Ghostty 不愿意按我习惯的方式渲染我钟爱的 Bitstream Vera Sans。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7732.96,
+   "en": "Mm-hmm.",
+   "zh": "嗯。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7733.54,
+   "en": "But it rendered this JetBrains font perfectly, so I switched over.",
+   "zh": "但它渲染 JetBrains 字体很完美，所以我换了。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7738.85,
+   "en": "But it...",
+   "zh": "但它……",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7739.88,
+   "en": "The standard package for JetBrains font on Arch is 200 megabytes because it includes all these variations and all these subtypes and whatever.",
+   "zh": "Arch 上 JetBrains 字体的标准包有 200 MB，因为它包含了所有这些变体和子类型之类。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7749.9,
+   "en": "And I realized, like, we're not using any of that.",
+   "zh": "我意识到，我们根本没用到那些。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7752.46,
+   "en": "We're using the monospace version in this one Nerd, uh- Yep... font patched edition.",
+   "zh": "我们用的是这个单一 Nerd——对——字体补丁版的等宽版本。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7758.14,
+   "en": "Do you know how big that is?",
+   "zh": "你知道它有多大吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7759.63,
+   "en": "I think it's 16 megabytes.",
+   "zh": "我想是 16 MB。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7761.01,
+   "en": "Hmm.",
+   "zh": "嗯。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7761.9,
+   "en": "So I simply just came up with a new package, the slim version- Mm-hmm... of the JetBrains package.",
+   "zh": "所以我只是做了一个新包，JetBrains 包的精简版——嗯——",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7767.35,
+   "en": "Nice.",
+   "zh": "不错。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7767.61,
+   "en": "And there, right there, I saved 180 megabytes.",
+   "zh": "就在那里，我省下了 180 MB。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7770.28,
+   "en": "I just went through and did that a bunch of times.",
+   "zh": "我就这样一遍遍地做。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7772.54,
+   "en": "We did that with the NVIDIA drivers too.",
+   "zh": "NVIDIA 驱动我们也这么做了。",
+   "flag": "ok"
+  },
+  {
+   "category": "编程技术（Lex × DHH）",
+   "videoId": "NYFGCESmikA",
+   "start": 7775.01,
+   "en": "So the NVIDIA drivers, when they came straight off the, I think the Arch repo, were not compressed with the most extreme form of compression, which I think called ZSTD, which is a really slow form of compression.",
+   "zh": "NVIDIA 驱动直接从——我想是 Arch 仓库——拿下来时，没有用最极端的压缩方式，我想叫 ZSTD，那是一种非常慢的压缩方式。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5136.74,
+   "en": "It was very much a traditional battle that ultimately saw the destruction of the city.",
+   "zh": "这是一场非常传统的战斗，最终导致了城市的毁灭。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5141.82,
+   "en": "By the time Russian forces took it, there was very little of the city left if you see images of it now.",
+   "zh": "当俄罗斯军队占领它时，如果你看看现在的照片，城市几乎已经所剩无几。",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5147.38,
+   "en": "I will say it's, from my point of view, not only is it a tragedy, but this is the fate that many other cities have suffered in Ukraine.",
+   "zh": "我想说，在我看来，这不仅是一场悲剧，而且这也是乌克兰许多其他城市所遭受的命运。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5155.07,
+   "en": "Essentially, i- in some ways, Russian forces at the end of the battle took nothing because there was very little of the city left to take.",
+   "zh": "从本质上讲，我——在某些方面，俄罗斯军队在战斗结束时什么也没有得到，因为城市几乎没有什么可以占领的了。",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5161.5,
+   "en": "And you've referred to the Bakhmut syndrome.",
+   "zh": "你曾提到过“巴赫穆特综合征”。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5164.1,
+   "en": "So Bakhmut syndrome is Bakhmut became a fixing point in the war at a critical period because what was happening in the war around this fight is in the fall, Ukraine had two remarkably successful offensive operations.",
+   "zh": "所谓巴赫穆特综合征，是指巴赫穆特在战争的关键时期成为了一个固定点，因为在这场战斗期间，战争的其他地方正在发生的是，在秋天，乌克兰进行了两次非常成功的进攻行动。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5180.63,
+   "en": "One was in Kharkiv, where Russian military literally routed, and the other one was in Kherson, which was much more slow going and plotting,",
+   "zh": "一次是在哈尔科夫，俄罗斯军队在那里 literally 被击溃，另一次是在赫尔松，那里的进展要缓慢得多，也更加周密计划，",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5189.23,
+   "en": "but nonetheless forced the Russian military to withdraw and retreat from the western side of the Dnipro riverbank.",
+   "zh": "但尽管如此，还是迫使俄罗斯军队从第聂伯河西岸撤退和退却。",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5196.87,
+   "en": "They were both successful, and they began to set the expectation that actually this could be a shorter war, that Ukraine could achieve a military victory in this war.",
+   "zh": "这两次行动都取得了成功，它们开始让人产生一种预期，认为这场战争实际上可能会更短，乌克兰能够在这场战争中取得军事胜利。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5204.74,
+   "en": "And the Russian military then tried to use Bakhmut as essentially a fixing fight, but employing Wagner, which were kind of the expendables in this battle.",
+   "zh": "随后俄罗斯军队试图将巴赫穆特用作一场固定的战斗，但投入的是瓦格纳，他们在这场战斗中就像是可消耗的棋子。",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5215.7,
+   "en": "Prigozhin may not have seen him and his forces that way, but certainly that's the way they were being used.",
+   "zh": "普里戈津可能并不认为他和他的部队是这样的，但他们的确是被这样使用的。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5221.21,
+   "en": "And it became a grinding fight.",
+   "zh": "这变成了一场消耗战。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5224.34,
+   "en": "And as it became a grinding, grinding fight over time, it started to sap morale.",
+   "zh": "随着时间推移，它变成了一场旷日持久的消耗战，开始消磨士气。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5228.95,
+   "en": "But battles like this take on political significance.",
+   "zh": "但这样的战斗会具有政治意义。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5233.76,
+   "en": "I personally think that the loss of Bakhmut wasn't all that important or meaningful.",
+   "zh": "我个人认为，失去巴赫穆特并不是那么重要或有意义。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5238.57,
+   "en": "In fact, I don't just think that, I know that because it took the Russian military a whole year to get from Bakhmut to Chasiv Yar, the next town over on higher terrain.",
+   "zh": "事实上，我不仅仅是这么认为，我是知道这一点，因为俄罗斯军队从巴赫穆特到下一个位于更高地形的城镇恰西夫亚尔，花了整整一年时间。",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5246.66,
+   "en": "Still fighting for it.",
+   "zh": "至今仍在为它而战。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5247.48,
+   "en": "And it took them even another year to take a large part of Chasiv Yar, okay?",
+   "zh": "他们又花了一年时间才占领恰西夫亚尔的大部分地区，好吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5251.62,
+   "en": "And if you look at where they are from Bakhmut, distance-wise, on the map, it's not far.",
+   "zh": "如果你从地图上看他们从巴赫穆特出发的位置，按距离来说，并不远。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5257.86,
+   "en": "So one can safely now argue, I think the evidence is in, incontrovertibly, that the loss of Bakhmut wasn't nearly, wasn't nearly that critical at the end of the day.",
+   "zh": "所以现在可以安全地说，我认为证据已经确凿无疑，失去巴赫穆特归根结底远没有那么关键。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5267.6,
+   "en": "Uh, critical for the broader strategy of the war.",
+   "zh": "对战争的更广泛战略而言并不关键。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5270.88,
+   "en": "So why, why over-fixate on Bakhmut?",
+   "zh": "那为什么，为什么对巴赫穆特过度执着呢？",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5273.52,
+   "en": "Well, the challenge is that battles become politically significant even if tactically they might not be justifiably freighted with that significance.",
+   "zh": "挑战在于，战斗会变得具有政治意义，即使从战术上讲，它们可能并不值得被赋予这种意义。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5283.42,
+   "en": "And political when you mean, is it like Stalingrad in, in the- ...",
+   "zh": "你说的政治意义，是指像斯大林格勒那样，在……",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5287.92,
+   "en": "World War II?",
+   "zh": "第二次世界大战中吗？",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5288.63,
+   "en": "Because certain leaders up, atop there's cer- certain fixation on a particular city as a symbol.",
+   "zh": "因为某些高层领导对某个特定城市有着一种执念，把它当作一种象征。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5294.72,
+   "en": "Yes.",
+   "zh": "是的。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5294.94,
+   "en": "The battle for Bakhmut to me was one freighted with political significance because it was a contest, right?",
+   "zh": "对我来说，巴赫穆特之战是一场带有政治意义的战役，因为它是一场较量，对吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5302.3,
+   "en": "And wars by their nature are fundamentally contests of wills, and they're contests of systems between states.",
+   "zh": "战争从本质上讲就是意志的较量，是国家之间体制的较量。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5308.43,
+   "en": "And these then become bellwether events.",
+   "zh": "于是这些战斗就成了风向标事件。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5312.78,
+   "en": "And what happens is political leaders often see the battle as significant.",
+   "zh": "政治领导人往往会把这场战役看作具有重要意义。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5316.84,
+   "en": "Maybe the city itself is not critical, but they can't afford to lose it.",
+   "zh": "也许这座城市本身并不关键，但他们承受不起失去它的代价。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5320.06,
+   "en": "Why?",
+   "zh": "为什么？",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5320.34,
+   "en": "It became very important for Ukraine because Ukraine heavily dependent on external support, on Western support, and wanted to maintain the perception after successful offensives in the fall that the war was going their way,",
+   "zh": "这对乌克兰变得非常重要，因为乌克兰高度依赖外部支持，依赖西方支持，并且希望在秋季成功发动攻势之后，维持战争局势对他们有利的这种观感，",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5334.38,
+   "en": "that they had the momentum, okay?",
+   "zh": "维持他们掌握势头这种感觉，好吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5336.22,
+   "en": "And believed that further expectations of support, the equipment they wanted to receive, the additional capabilities and training they wanted to receive, would be tied to the sense in Western countries that Ukraine is winning.",
+   "zh": "他们相信，进一步获得支持的期望、他们想要接收的装备、想要获得的额外能力和训练，都将与西方国家心中“乌克兰正在获胜”这种感觉挂钩。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5348.66,
+   "en": "And so they were very concerned.",
+   "zh": "因此他们非常担心。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5350.38,
+   "en": "This happens all the time.",
+   "zh": "这种事一直在发生。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5351.79,
+   "en": "Wars are full of sunk cost fallacies in this pathology of thinking.",
+   "zh": "战争中充满了沉没成本谬误和这种思维定式。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5355.39,
+   "en": "Naturally very concerned that the loss of Bakhmut would lead to a turn in sort of Western public sentiment and the views of political decision-makers in Western countries.",
+   "zh": "他们自然非常担心，失去巴赫穆特会导致西方公众情绪以及西方国家政治决策者看法的转变。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5366.76,
+   "en": "And so there was this whole campaign organized called Fortress Bakhmut.",
+   "zh": "于是就组织了一场名为“堡垒巴赫穆特”的整个行动。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5370.28,
+   "en": "I always worry when any city, especially a fairly small city, is declared a fortress, because then it means that forces there will not be able to withdraw or retrograde in a timely manner.",
+   "zh": "每当有一座城市，尤其是一座相当小的城市被宣布为堡垒时，我总是感到担忧，因为那就意味着那里的部队将无法及时撤退或向后转移。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5379.24,
+   "en": "Most people who end up in those battles, I know from Ukrainian troops, also always worry when, you know, something's declared a fortress because then they're, then they know that's going to be a pretty tough, pretty tough and bitter fight.",
+   "zh": "我知道从乌克兰部队那里了解到，大多数陷入那种战斗的人，也总是在听说某地被宣布为堡垒时感到担心，因为他们知道那将是一场相当艰难、相当惨烈的战斗。",
+   "flag": "glossary"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5390.61,
+   "en": "But essentially what happened was this became a prolonged attritional fight over Bakhmut.",
+   "zh": "但基本上，发生的事情是，这变成了一场围绕巴赫穆特的长期消耗战。",
+   "flag": "ok"
+  },
+  {
+   "category": "地缘政治 / 专有名词（Lex）",
+   "videoId": "2hJkprFnzhY",
+   "start": 5397.1,
+   "en": "Ukraine was able to draw the fight out, but I'm not sure necessarily to their benefit.",
+   "zh": "乌克兰能够把战斗拖长，但我不确定这是否必然对他们有利。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2123.29,
+   "en": "Is it a black hole?",
+   "zh": "是黑洞吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2125.91,
+   "en": "Funnily enough, for me it was like a place that I can recall and it was it was it's solid.",
+   "zh": "有趣的是，对我来说，那是一个我能回忆起来的地方，它是坚实的。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2129.7,
+   "en": "It's great.",
+   "zh": "太好了。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2130.15,
+   "en": "I'm great there.",
+   "zh": "我在那里感觉很好。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2130.81,
+   "en": "It's it's ground.",
+   "zh": "它是地面。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2131.75,
+   "en": "It's hard.",
+   "zh": "它是硬的。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2132.31,
+   "en": "Yeah.",
+   "zh": "对。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2132.55,
+   "en": "Yeah.",
+   "zh": "对。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2132.79,
+   "en": "Yeah.",
+   "zh": "对。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2133.02,
+   "en": "And I actually find that as long as I need as long as I need to.",
+   "zh": "我其实发现，只要我需要，只要我需要。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2136.41,
+   "en": "it's not uncomfortable.",
+   "zh": "并不会不舒服。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2137.71,
+   "en": "When you hit bottom, it's not uncomfortable.",
+   "zh": "当你跌到底部时，并不会不舒服。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2139.91,
+   "en": "Nope.",
+   "zh": "不会。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2140.91,
+   "en": "Do you bounce back?",
+   "zh": "你会反弹回来吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2142.31,
+   "en": "Oh, yeah, 100%.",
+   "zh": "哦，当然，百分之百。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2143.61,
+   "en": "So if you've failed at something, let's say you made an investment and it tanked,",
+   "zh": "所以如果你在某件事上失败了，比如说你做了一笔投资，结果赔了，",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2148.91,
+   "en": "Yeah.",
+   "zh": "对。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2149.31,
+   "en": "or you got to give a talk and it didn't go well,",
+   "zh": "或者你要做一个演讲，结果没讲好，",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2153.51,
+   "en": "Yeah.",
+   "zh": "对。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2154.01,
+   "en": "what happens?",
+   "zh": "会发生什么？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2156.31,
+   "en": "It's all good.",
+   "zh": "一切都好。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2157.01,
+   "en": "It's okay.",
+   "zh": "没关系。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2157.59,
+   "en": "It's okay.",
+   "zh": "没关系。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2158.18,
+   "en": "It's okay.",
+   "zh": "没关系。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2158.76,
+   "en": "So you're incredibly resilient.",
+   "zh": "所以你非常有韧性。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2160.48,
+   "en": "This is amazing.",
+   "zh": "这太棒了。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2161.33,
+   "en": "And you know what?",
+   "zh": "你知道吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2162.21,
+   "en": "I'm going to guess that that's one of the reasons that you are so lucky is because you're so resilient.",
+   "zh": "我猜这就是你这么幸运的原因之一，因为你非常有韧性。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2168.19,
+   "en": "There are a lot of people who are so afraid of failing that they won't even try.",
+   "zh": "有很多人非常害怕失败，以至于他们甚至不愿意去尝试。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2173.41,
+   "en": "When I ask my students, I'll go around the room and it is shocking to me the number of people who say that the bottom is made of burning lava or shards of glass or a black hole they can't get out or quicksand.",
+   "zh": "当我问我的学生时，我会在教室里走一圈，令我震惊的是，有那么多人会说底部是燃烧的岩浆、玻璃碎片、无法逃脱的黑洞，或者流沙。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2188.51,
+   "en": "And I'm like, really?",
+   "zh": "我会说，真的吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2189.64,
+   "en": "If you fail this exam, you're going to die?",
+   "zh": "如果你这次考试不及格，你就会死吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2193.31,
+   "en": "But there's such a fear of failure that people aren't willing to try.",
+   "zh": "但人们对失败有着如此深的恐惧，以至于他们不愿意去尝试。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2197.21,
+   "en": "Wow, that's crazy.",
+   "zh": "哇，那太疯狂了。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2198.41,
+   "en": "this is part of the story you tell yourself.",
+   "zh": "这是你给自己讲的故事的一部分。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2200.8,
+   "en": "Like what's the story you tell yourself about your place in the world and what success looks like.",
+   "zh": "比如你对自己在这个世界上的位置以及成功是什么样子的故事。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2205.68,
+   "en": "For me, the bottom is definitely rubber.",
+   "zh": "对我来说，底部绝对是橡胶。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2208.16,
+   "en": "I hit bottom, it hurts, and I sink down, but then I bounce back.",
+   "zh": "我跌到底部，会疼，会下沉，但然后我会反弹回来。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2214.07,
+   "en": "I mean, I bounce back sometimes higher than where I started because one of the things I have been doing for many years is keeping a failure resume.",
+   "zh": "我有时候反弹得比开始时更高，因为我多年来一直在做的一件事就是写一份失败简历。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2225.42,
+   "en": "And it's something I have my students do as well.",
+   "zh": "这也是我让我的学生做的事情。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2228.12,
+   "en": "It's all your screw ups, personal, professional, academic.",
+   "zh": "它包含你所有的搞砸的事情，个人的、职业的、学术的。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2232.82,
+   "en": "But you don't just list them.",
+   "zh": "但你不只是把它们列出来。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2234.09,
+   "en": "For every one, say, what did you do?",
+   "zh": "对于每一件，说说你做了什么？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2237.02,
+   "en": "What did you learn from it?",
+   "zh": "你从中学到了什么？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2238.38,
+   "en": "What are you going to do different next time?",
+   "zh": "下次你打算怎么做 differently？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2241.82,
+   "en": "And how are you going to prepare it?",
+   "zh": "你打算如何准备它？",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2243.72,
+   "en": "Mhm.",
+   "zh": "嗯。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2244.42,
+   "en": "And once you sort of codify that, you get over it much more quickly because you then realize, okay, I won't do this tomorrow.",
+   "zh": "一旦你把这些整理清楚，你就会更快地走出来，因为你会意识到，好吧，我明天不会再这样做了。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2253.57,
+   "en": "This is what I learned.",
+   "zh": "这就是我学到的东西。",
+   "flag": "ok"
+  },
+  {
+   "category": "日常口语 / 多说话人（DOAC）",
+   "videoId": "9UfsMYCzwuQ",
+   "start": 2254.58,
+   "en": "And then you come up with a way that you're going to rectify the situation.",
+   "zh": "然后你会想出一个办法来纠正这种情况。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5273.19,
+   "en": "I remember that when I was a kid.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5274.32,
+   "en": "Course we invented football.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5275.44,
+   "en": "Of course you invented football.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5276.94,
+   "en": "But there was this idea that um certain sports are you know not really for compatible with like higher education like that you know",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5286.96,
+   "en": "squash rowing.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5288,
+   "en": "Yeah.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5288.28,
+   "en": "Like all all the you know the country club type sports.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5290.85,
+   "en": "And listen and some of that had a lot to do with with what body aesthetics were sort of permissible in certain strata of culture.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5297.18,
+   "en": "I mean there's a lot of like like stuff we could get into here",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5299.81,
+   "en": "but what's wonderful let's focus on what's wonderful is in the last 5 years in particular thanks to a number of things podcast",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5305.92,
+   "en": "but also the prominence of women health educators MDs and scientists",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5310.9,
+   "en": "and um physios and a very smart educated very healthy fit women",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5316.59,
+   "en": "who embody the the the fitness not just lifestyle but it's a component of their life have popularized the idea that doing some sort of hip hinge like a deadlift",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5325.95,
+   "en": "or a squat with a kettle bell that's heavy for somebody until they can't do it anymore is actually useful and isn't going to make them walking around, you know, like bulked out like a like a competition bodybuilder.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5336.09,
+   "en": "And that but that message took a long time to get to.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5339.04,
+   "en": "I agree.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5339.39,
+   "en": "If I'm going to invoke my mother-in-law, my mother-in-law is just about to turn 90 and she has a trainer named Bonnie.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5345.43,
+   "en": "Shout out to Bonnie.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5346.85,
+   "en": "Um, who works with her three times a week now.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5348.99,
+   "en": "She's able to, you know, afford a trainer three times a week.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5351.44,
+   "en": "She does it on Zoom now mostly.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5353.28,
+   "en": "And it's been magical.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5354.73,
+   "en": "I mean, she's not super strong.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5356.48,
+   "en": "She's not going to, you know, you know, deadlift, you know, several hundred kilos, but it's been incredibly important for her health and it's not like not crazy stuff,",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5366.16,
+   "en": "but until recently that was not promoted and we need to get that message out there.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5371.29,
+   "en": "And the good news is it's not that hard, right?",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5373.66,
+   "en": "Um, you and you don't need to do huge amounts. you just like you don't need to run marathons.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5378.55,
+   "en": "You don't need to do vast amounts of of strength training.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5382.19,
+   "en": "You know, twice a week, 10 to 12 reps of of various muscle groups can keep people from kind of losing that kind of muscle.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5389.93,
+   "en": "And furthermore, there are studies which show you can be 90 years old, 90, right, and you do strength training, you can get the same response as somebody who's 40.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5398.64,
+   "en": "I want my mom to watch this.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5400.32,
+   "en": "She's very fit, but she needs to lift weight.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5402.16,
+   "en": "It's absolutely true.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5403.27,
+   "en": "It's absolutely true.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5404.42,
+   "en": "Now, you don't need to be, you know, bulked up or whatever, but it's so important for preventing uh old age frailty.",
+   "zh": "",
+   "flag": "missing"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5411.81,
+   "en": "And old age frailty is really worth preventing because it causes a vicious feedback loop because when you become more frail,",
+   "zh": "老年衰弱确实值得预防，因为它会形成一个恶性反馈循环，因为当你变得更衰弱时，",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5418.85,
+   "en": "activities of daily living become more difficult and then you end up doing less of them and then it just drives this positive feedback loop gets worse and worse and worse and worse.",
+   "zh": "日常活动会变得更困难，然后你做的就更少，这又推动这个正反馈循环变得越来越糟。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5428.14,
+   "en": "And so, yeah, we need to get that message out that as we age, both are important, but as we age, strength training is is, you know, is extremely important.",
+   "zh": "所以，是的，我们需要把这一信息传递出去：随着年龄增长，两者都很重要，但随着年龄增长，力量训练极其重要。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5437.06,
+   "en": "One of my grad students in my lab is doing his PhD on the evolution of sarcopenia.",
+   "zh": "我实验室里的一名研究生正在做关于肌少症演化的博士研究。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5441.04,
+   "en": "So, we've been looking at people in Rwanda.",
+   "zh": "所以，我们一直在观察卢旺达的人们。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5443.06,
+   "en": "So, Rwanda is a really interesting place to do our research because it's a one population, there's one big city, Kaggali, right, where people are living modern lifestyles like you and me.",
+   "zh": "卢旺达是一个非常有趣的研究地点，因为那里有一个人群，只有一个大城市基加利，人们像你我一样过着现代生活方式。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5453.15,
+   "en": "And then there's the rural part of Rwanda, which is people are doing, you know, incredibly hard work.",
+   "zh": "然后是卢旺达的农村地区，那里的人们做着极其繁重的劳动。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5458,
+   "en": "The community where we're working, there's no running water, there's no electricity, there's no roads, everything is done by hand, everything.",
+   "zh": "我们工作的那个社区没有自来水，没有电，没有道路，一切都是靠手工完成，一切都是。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5464.56,
+   "en": "And we've got data on how they age.",
+   "zh": "我们掌握了关于他们如何衰老的数据。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5467.01,
+   "en": "And my god, that, you know, the 70-year-olds, the 60-year-olds are incredibly strong, right?",
+   "zh": "天哪，那些70岁、60岁的人强壮得令人难以置信，对吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5471.76,
+   "en": "Not because they're doing, you know, lifting weights.",
+   "zh": "并不是因为他们在举重。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5474.39,
+   "en": "It's because they're carrying water, they're carrying food, they're they're they're walking long distances and they're going up and down hills and they're, you know,",
+   "zh": "而是因为他们挑水、搬运食物、走很远的路、上下山坡，他们……",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5481.22,
+   "en": "um they're not in perfect health, but they're staying reasonably strong.",
+   "zh": "他们并非完全健康，但保持着相当不错的体力。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5484.44,
+   "en": "And it doesn't take a lot to do that.",
+   "zh": "要做到这一点并不需要太多。",
+   "flag": "ok"
+  },
+  {
+   "category": "科学访谈（Huberman）",
+   "videoId": "FKK-gwyFvz8",
+   "start": 5486.69,
+   "en": "And we can certainly uh learn a lot from those kinds of populations.",
+   "zh": "我们当然可以从这类人群身上学到很多。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2764.98,
+   "en": "And we're going to get into that with AI cuz AI is trying to eliminate death.",
+   "zh": "我们要谈谈AI，因为AI正试图消除死亡。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2768.64,
+   "en": "Even when I hear some sort of descriptions of heaven sometimes I think um it sounds a little bit too perfect.",
+   "zh": "即使我有时听到一些对天堂的描述，我会想，嗯，听起来有点太完美了。",
+   "flag": "glossary"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2774.64,
+   "en": "And even when I hear some of these billionaire techs talk about the age of abundance.",
+   "zh": "即使我听到一些这些科技界亿万富翁谈论丰裕时代。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2778.96,
+   "en": "They they say it as if that means we're going to have no problems.",
+   "zh": "他们这样说，好像那意味着我们将没有任何问题。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2783.84,
+   "en": "But if you go back a thousand years and you I know 2,000 years and you showed people my life or your life, they'd go, \"Oh, you achieved abundance,",
+   "zh": "但如果你回到一千年前，我知道两千年前，你给人们看我的生活或你的生活，他们会说，“哦，你实现了丰裕，",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2790.18,
+   "en": "but you still have problems. you still wake up with in the morning stressed out because of your email.",
+   "zh": "但你仍然有问题。你早上醒来仍然会因为邮件而感到压力。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2795.15,
+   "en": "Like we create problems out of abundance.",
+   "zh": "就像我们从丰裕中制造问题。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2797.28,
+   "en": "So I don't I say this to say that I'm not I'm not someone that's rooting for a life of no problems,",
+   "zh": "所以我——我这么说，是想表明我不是一个追求没有问题的生活的人，",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2802.88,
+   "en": "right?",
+   "zh": "对吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2803.26,
+   "en": "I understand that.",
+   "zh": "我理解这一点。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2804.28,
+   "en": "But you but a life of no pain, a life of total purpose.",
+   "zh": "但一种没有痛苦的生活，一种有完全目标的生活。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2808.24,
+   "en": "I think that's important.",
+   "zh": "我认为这很重要。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2809.92,
+   "en": "I agree.",
+   "zh": "我同意。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2810.66,
+   "en": "But a life though that where you know you're forgiven eternally that the Bible promises that there will be no more tears. tears from pain, sorrow, where all the wrongs will be made right. I mean,",
+   "zh": "但一种你知道你被永远宽恕的生活，圣经应许不再有眼泪。因痛苦、悲伤而流的眼泪，所有的错误都将被纠正。我的意思是，",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2823.44,
+   "en": "pain, sorrow.",
+   "zh": "痛苦，悲伤。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2824.08,
+   "en": "I almost don't think there's a bad emotion.",
+   "zh": "我几乎不认为有什么坏情绪。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2827.12,
+   "en": "I think that they all sort of coexist.",
+   "zh": "我认为它们都是共存的。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2829.36,
+   "en": "And I don't think it's the reason why yesterday, for example, was a great day in my life was because in part because of the struggle it took, the seven months of work and pain and stress",
+   "zh": "我不认为昨天是我生命中伟大一天的原因，部分是因为它所付出的挣扎、七个月的工作、痛苦和压力",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2838.56,
+   "en": "and there's almost they kind of dance.",
+   "zh": "它们几乎是在共舞。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2840.08,
+   "en": "And I think sometimes we think of some emotions being good or bad, but I think they just all are signals of something.",
+   "zh": "我认为有时我们认为某些情绪是好的或坏的，但我认为它们都只是某种信号。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2844.96,
+   "en": "And again, this comes to my point is I sometimes think that religion can be can can promise me things that I'm not sure I actually want.",
+   "zh": "再说，这回到我的观点，我有时认为宗教可以向我承诺一些我不确定自己是否真的想要的东西。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2851.07,
+   "en": "I don't know, heaven sounds a little bit stable.",
+   "zh": "我不知道，天堂听起来有点太稳定了。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2855.04,
+   "en": "The human experience seems to me to me that um chaos is stability and stability is chaos.",
+   "zh": "人类经验在我看来是，混乱就是稳定，稳定就是混乱。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2859.13,
+   "en": "I was sat with Tyson Fury yesterday",
+   "zh": "我昨天和泰森·富里坐在一起，",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2861.12,
+   "en": "and this is a man that when his life became stable and all of his goals were complete, he went into chaos, mental chaos.",
+   "zh": "这个人当他的生活变得稳定、所有目标都完成时，他陷入了混乱，精神混乱。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2867.76,
+   "en": "CS Lewis, when his life finally became stable, he wrote a book every year of his life after that utterly changed the world.",
+   "zh": "C.S.刘易斯，当他的生活终于稳定下来，他之后每年写一本书，彻底改变了世界。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2874.07,
+   "en": "His life was chaotic.",
+   "zh": "他的生活是混乱的。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2875.29,
+   "en": "He had no financial stability.",
+   "zh": "他没有经济上的稳定。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2877.19,
+   "en": "And it wasn't until he begins writing 39 articles for the Guardian newspaper that be make him a wartime bestseller where his life actually achieves meaning when he gets stability.",
+   "zh": "直到他开始为《卫报》撰写39篇文章，使他成为战时畅销书作家，他的生活才真正获得意义，当他获得稳定时。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2889.31,
+   "en": "So I think that you could actually turn the argument around because Lewis and Alistister McGrath's critical biography of this points this out.",
+   "zh": "所以我认为你其实可以反过来论证，因为刘易斯和阿利斯泰尔·麦格拉思的重要传记指出了这一点。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2896.82,
+   "en": "It wasn't until he had stability that he was able to achieve everything that God had called him to achieve.",
+   "zh": "直到他有了稳定，他才能够实现上帝呼召他去实现的一切。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2902.63,
+   "en": "I think we have to define stability in that context which is for me it's like completed goals.",
+   "zh": "我觉得我们得界定一下那个语境中的稳定，对我来说，那就是完成目标。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2907.28,
+   "en": "Mhm.",
+   "zh": "嗯。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2908.24,
+   "en": "And yeah little little more to strive for.",
+   "zh": "对，是的，还有一点点值得去追求的东西。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2911.28,
+   "en": "Do you really want a life of no pain though?",
+   "zh": "不过你真的想要一种没有痛苦的生活吗？",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2913.6,
+   "en": "No. I like I I would like a life with pain.",
+   "zh": "不。我，我想要一种有痛苦的生活。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2917.92,
+   "en": "Maybe maybe I don't know.",
+   "zh": "也许，也许，我也不知道。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2918.83,
+   "en": "I sound like I'm a massochist or something but um I I say that because I [clears throat] know the relationship it has with joy and happiness.",
+   "zh": "我听起来好像是个受虐狂什么的，但嗯，我这么说是因为我知道它与喜乐和幸福之间的关系。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2925.99,
+   "en": "And there are actually some people who have, it's a bit more technical, but are missing a gene and they can't experience pain.",
+   "zh": "其实有一些人，从技术上讲，他们缺少某种基因，无法感受疼痛。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2932.58,
+   "en": "And I sat here with one of the researchers who has gone and met those families.",
+   "zh": "我曾和一位研究者坐在一起，他去拜访过这些家庭。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2936.72,
+   "en": "And it sounds like a living hell.",
+   "zh": "那听起来简直像人间地狱。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2939.84,
+   "en": "The fact that they have this gene where they can't experience pain, not to get the signal of pain, which is again I use the word signal because it's telling you something.",
+   "zh": "他们有这种基因，无法感受疼痛，收不到疼痛的信号，我再次用“信号”这个词，因为它是在告诉你一些事情。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2948.16,
+   "en": "So you know the kids in this family throw themselves off the roof and they're completely their whole bodies are swollen.",
+   "zh": "所以你看，这个家里的孩子会从屋顶上跳下去，他们全身都肿得厉害。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2952.24,
+   "en": "They put their hands in fires and they",
+   "zh": "他们把手伸进火里，然后",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2954.16,
+   "en": "Mhm.",
+   "zh": "嗯。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2954.41,
+   "en": "They're not going to live very long without that signal,",
+   "zh": "没有那个信号，他们活不了多久，",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2957.36,
+   "en": "right?",
+   "zh": "对吧？",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2957.79,
+   "en": "And yet a life of peace and purpose though is what's promised forever for us.",
+   "zh": "然而，一种平安与目标感的生活，正是永远应许给我们的。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2962.79,
+   "en": "Shalom.",
+   "zh": "Shalom。",
+   "flag": "ok"
+  },
+  {
+   "category": "宗教历史 / 俚语（DOAC）",
+   "videoId": "12IVOM1pccw",
+   "start": 2963.38,
+   "en": "To lack nothing, to be made whole.",
+   "zh": "什么都不缺，得以完全。",
+   "flag": "ok"
+  }
+ ]
+}

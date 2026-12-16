@@ -1,0 +1,562 @@
+{
+ "2hJkprFnzhY.json": {
+  "episodeId": "yt_2hJkprFnzhY",
+  "create_ms": 388,
+  "captions_s": 8.97,
+  "first_zh_s": 12.36,
+  "done_s": 232.89,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 1802,
+   "total": 1802,
+   "episodeRatio": 1
+  },
+  "source": "apify:zinin",
+  "durationSec": 10429,
+  "coverage": 1,
+  "missing": [],
+  "cues": 1802,
+  "translated_in_rev": 1802,
+  "costs": {
+   "apifyRuns": 1,
+   "ling:in": 83733,
+   "ling:out": 46057,
+   "ling:requests": 84,
+   "aiUsd": 0.06668780300000005,
+   "workers-ai:in": 298,
+   "workers-ai:out": 13,
+   "workers-ai:requests": 1
+  },
+  "metrics": {
+   "nativeMs": 2990,
+   "nativeOutcome": "blocked",
+   "firstCaptionsAt": 1797454023420,
+   "captionsUpdatedAt": 1797454023420,
+   "peakInflight": 11,
+   "peakLimit": 14,
+   "gateWaitMs": 920794,
+   "firstTranslationMs": 4105,
+   "batches": 84,
+   "batchMs": 960398,
+   "err_rate_limit": 1,
+   "translationDoneAt": 1797454246571
+  },
+  "jobs": [
+   [
+    "native",
+    "done",
+    "superseded"
+   ],
+   [
+    "apify:0",
+    "done",
+    "SUCCEEDED:track"
+   ],
+   [
+    "glossary",
+    "done",
+    null
+   ]
+  ],
+  "repairs": [
+   {
+    "flag": "glossary",
+    "done": 1,
+    "n": 32
+   },
+   {
+    "flag": "numbers",
+    "done": 1,
+    "n": 1
+   }
+  ],
+  "fails": {
+   "n": 6,
+   "maxAttempts": 1,
+   "nextAt": 1797454145225
+  }
+ },
+ "69lmLakvDdE.json": {
+  "episodeId": "yt_69lmLakvDdE",
+  "create_ms": 537,
+  "captions_s": 2.17,
+  "first_zh_s": 7.27,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "running",
+   "translated": 2388,
+   "total": 2419,
+   "episodeRatio": 0.9871847871021083
+  },
+  "source": "native",
+  "durationSec": 13201,
+  "coverage": 1,
+  "missing": [],
+  "cues": 2419,
+  "translated_in_rev": 2388,
+  "costs": {
+   "ling:in": 156399,
+   "ling:out": 61292,
+   "ling:requests": 245,
+   "aiUsd": 0.11606973100000009,
+   "workers-ai:in": 39518,
+   "workers-ai:out": 1069,
+   "workers-ai:requests": 106
+  },
+  "metrics": {
+   "nativeMs": 704,
+   "nativeOutcome": "track",
+   "firstCaptionsAt": 1797452554061,
+   "captionsUpdatedAt": 1797452554061,
+   "peakInflight": 6,
+   "peakLimit": 15,
+   "gateWaitMs": 141710,
+   "firstTranslationMs": 4916,
+   "batches": 350,
+   "batchMs": 1704505,
+   "err_rate_limit": 10
+  },
+  "jobs": [
+   [
+    "native",
+    "done",
+    null
+   ],
+   [
+    "glossary",
+    "done",
+    null
+   ]
+  ],
+  "repairs": [
+   {
+    "flag": "duplicate",
+    "done": 1,
+    "n": 1
+   },
+   {
+    "flag": "english",
+    "done": 1,
+    "n": 5
+   },
+   {
+    "flag": "glossary",
+    "done": 1,
+    "n": 27
+   }
+  ],
+  "fails": {
+   "n": 31,
+   "maxAttempts": 9,
+   "nextAt": 1797453863809
+  }
+ },
+ "6Af6b_wyiwI.json": {
+  "episodeId": "yt_6Af6b_wyiwI",
+  "create_ms": 484,
+  "captions_s": 14.18,
+  "first_zh_s": 24.2,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "running",
+   "translated": 16,
+   "total": 90,
+   "episodeRatio": 0.17777777777777778
+  },
+  "source": "apify:zinin",
+  "durationSec": 517,
+  "coverage": 1,
+  "missing": [],
+  "cues": 90,
+  "translated_in_rev": 16,
+  "costs": null,
+  "metrics": null,
+  "jobs": [],
+  "repairs": null,
+  "fails": null
+ },
+ "9UfsMYCzwuQ.json": {
+  "episodeId": "yt_9UfsMYCzwuQ",
+  "create_ms": 508,
+  "captions_s": 17.09,
+  "first_zh_s": 20.4,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "running",
+   "translated": 1752,
+   "total": 1753,
+   "episodeRatio": 0.9994295493439818
+  },
+  "source": "apify:zinin",
+  "durationSec": 6545,
+  "coverage": 1,
+  "missing": [],
+  "cues": 1753,
+  "translated_in_rev": 1752,
+  "costs": {
+   "apifyRuns": 1,
+   "apifyUsd": 0.00099,
+   "ling:in": 61495,
+   "ling:out": 35642,
+   "ling:requests": 68,
+   "aiUsd": 0.050526299999999996
+  },
+  "metrics": {
+   "nativeMs": 920,
+   "nativeOutcome": "blocked",
+   "firstCaptionsAt": 1797451355041,
+   "captionsUpdatedAt": 1797451355041,
+   "firstTranslationMs": 19492,
+   "batches": 67,
+   "batchMs": 970355
+  },
+  "jobs": [
+   [
+    "native",
+    "done",
+    "superseded"
+   ],
+   [
+    "apify:0",
+    "done",
+    "SUCCEEDED:track"
+   ],
+   [
+    "glossary",
+    "done",
+    null
+   ]
+  ],
+  "repairs": [
+   {
+    "flag": "english",
+    "done": 1,
+    "n": 2
+   },
+   {
+    "flag": "glossary",
+    "done": 1,
+    "n": 7
+   }
+  ],
+  "fails": {
+   "n": 1,
+   "maxAttempts": 8,
+   "nextAt": 1797452685027
+  }
+ },
+ "BHY0FxzoKZE.json": {
+  "episodeId": "yt_BHY0FxzoKZE",
+  "create_ms": 481,
+  "captions_s": 2.3,
+  "first_zh_s": 7.28,
+  "done_s": 26.31,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 132,
+   "total": 132,
+   "episodeRatio": 1
+  },
+  "source": "native",
+  "durationSec": 783,
+  "coverage": 1,
+  "missing": [],
+  "cues": 132,
+  "translated_in_rev": 132,
+  "costs": {
+   "ling:in": 7855,
+   "ling:out": 3064,
+   "ling:requests": 16,
+   "aiUsd": 0.0051141
+  },
+  "metrics": {
+   "nativeMs": 876,
+   "nativeOutcome": "track",
+   "firstCaptionsAt": 1797458246609,
+   "captionsUpdatedAt": 1797458246609,
+   "peakInflight": 6,
+   "peakLimit": 8,
+   "gateWaitMs": 79682,
+   "err_rate_limit": 1,
+   "firstTranslationMs": 4521,
+   "batches": 15,
+   "batchMs": 72056,
+   "translationDoneAt": 1797458271365
+  },
+  "jobs": [
+   [
+    "native",
+    "done",
+    null
+   ],
+   [
+    "glossary",
+    "done",
+    null
+   ]
+  ],
+  "repairs": [
+   {
+    "flag": "glossary",
+    "done": 1,
+    "n": 1
+   }
+  ],
+  "fails": {
+   "n": 0,
+   "maxAttempts": null,
+   "nextAt": null
+  }
+ },
+ "RcGyVTAoXEU.json": {
+  "episodeId": "yt_RcGyVTAoXEU",
+  "create_ms": 378,
+  "captions_s": 2.29,
+  "first_zh_s": 10.64,
+  "done_s": 49.89,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 141,
+   "total": 141,
+   "episodeRatio": 1
+  },
+  "source": "native",
+  "durationSec": 869,
+  "coverage": 1,
+  "missing": [],
+  "cues": 141,
+  "translated_in_rev": 141,
+  "costs": {
+   "ling:in": 6741,
+   "ling:out": 3317,
+   "ling:requests": 11,
+   "aiUsd": 0.0050076
+  },
+  "metrics": {
+   "nativeMs": 906,
+   "nativeOutcome": "track",
+   "firstCaptionsAt": 1797451096718,
+   "captionsUpdatedAt": 1797451096718,
+   "firstTranslationMs": 5087,
+   "batches": 10,
+   "batchMs": 81648
+  },
+  "jobs": [
+   [
+    "native",
+    "done",
+    null
+   ],
+   [
+    "glossary",
+    "done",
+    null
+   ]
+  ],
+  "repairs": [
+   {
+    "flag": "glossary",
+    "done": 1,
+    "n": 3
+   }
+  ],
+  "fails": {
+   "n": 0,
+   "maxAttempts": null
+  }
+ },
+ "daily.json": {
+  "episodeId": "pod_bae1266003a45299",
+  "create_ms": 397,
+  "done_s": 762.21,
+  "status": {
+   "captions": "unavailable",
+   "captionDetail": "source_error",
+   "translation": "waiting",
+   "translated": 0,
+   "total": 0,
+   "episodeRatio": 0
+  },
+  "source": null,
+  "durationSec": 0,
+  "coverage": null,
+  "missing": null,
+  "cues": 0,
+  "translated_in_rev": 0,
+  "costs": {},
+  "metrics": {},
+  "jobs": [
+   [
+    "rss",
+    "done",
+    "no_transcript"
+   ],
+   [
+    "asr_probe",
+    "failed",
+    "source_error"
+   ]
+  ],
+  "repairs": [],
+  "fails": {
+   "n": 0,
+   "maxAttempts": null,
+   "nextAt": null
+  }
+ },
+ "daily2.json": {
+  "episodeId": "pod_4f12b2dc2d46043d",
+  "create_ms": 438,
+  "captions_s": 12.6,
+  "first_zh_s": 17.49,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "running",
+   "translated": 449,
+   "total": 451,
+   "episodeRatio": 0.9955654101995566
+  },
+  "source": "whisper",
+  "durationSec": 2295,
+  "coverage": 1,
+  "missing": [],
+  "cues": 451,
+  "translated_in_rev": 449,
+  "costs": {
+   "asrSec": 2358.9093877549167,
+   "ling:in": 30252,
+   "ling:out": 10300,
+   "ling:requests": 67,
+   "aiUsd": 0.019944930999999992,
+   "workers-ai:in": 3836,
+   "workers-ai:out": 211,
+   "workers-ai:requests": 11
+  },
+  "metrics": {
+   "peakInflight": 7,
+   "peakLimit": 12,
+   "gateWaitMs": 479151,
+   "firstCaptionsAt": 1797455130254,
+   "captionsUpdatedAt": 1797455224164,
+   "firstTranslationMs": 15508,
+   "batches": 77,
+   "batchMs": 305310,
+   "err_rate_limit": 6
+  },
+  "jobs": [
+   [
+    "rss",
+    "done",
+    "no_transcript"
+   ],
+   [
+    "asr_probe",
+    "done",
+    null
+   ],
+   [
+    "glossary",
+    "done",
+    null
+   ]
+  ],
+  "repairs": [
+   {
+    "flag": "english",
+    "done": 1,
+    "n": 6
+   },
+   {
+    "flag": "glossary",
+    "done": 1,
+    "n": 10
+   },
+   {
+    "flag": "numbers",
+    "done": 1,
+    "n": 2
+   }
+  ],
+  "fails": {
+   "n": 3,
+   "maxAttempts": 8,
+   "nextAt": 1797455243716
+  }
+ },
+ "podnews.json": {
+  "episodeId": "pod_3d37d4a83e178199",
+  "create_ms": 452,
+  "captions_s": 0.64,
+  "first_zh_s": 3.95,
+  "done_s": 13.03,
+  "status": {
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 56,
+   "total": 56,
+   "episodeRatio": 1
+  },
+  "source": "rss",
+  "durationSec": 339,
+  "coverage": 1,
+  "missing": [],
+  "cues": 56,
+  "translated_in_rev": 56,
+  "costs": {
+   "ling:in": 4507,
+   "ling:out": 1538,
+   "ling:requests": 11,
+   "aiUsd": 0.0027363
+  },
+  "metrics": {
+   "firstCaptionsAt": 1797454273872,
+   "captionsUpdatedAt": 1797454273872,
+   "peakInflight": 7,
+   "peakLimit": 11,
+   "gateWaitMs": 7520,
+   "firstTranslationMs": 2946,
+   "batches": 11,
+   "batchMs": 41978
+  },
+  "jobs": [
+   [
+    "rss",
+    "done",
+    null
+   ],
+   [
+    "asr_probe",
+    "done",
+    null
+   ]
+  ],
+  "repairs": [
+   {
+    "flag": "english",
+    "done": 0,
+    "n": 2
+   },
+   {
+    "flag": "english",
+    "done": 1,
+    "n": 4
+   }
+  ],
+  "fails": {
+   "n": 0,
+   "maxAttempts": null,
+   "nextAt": null
+  }
+ }
+}
