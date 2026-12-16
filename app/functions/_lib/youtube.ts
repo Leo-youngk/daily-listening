@@ -1,11 +1,7 @@
-/**
- * 纯 Web 标准 YouTube 视频解析模块（零 Node 依赖，同时兼容 Express 预览与 Cloudflare Pages Functions）：
- * - 参考 GitHub 开源项目 youtubei.js / youtube-transcript 的 InnerTube ANDROID/WEB 解析模式
- * - 提取标题、频道、时长、高清封面、可选直链音频，以及原生英/中双语字幕（json3 / timedtext XML）
- * - 使用官方 oEmbed 作为 100% 可用的元数据兜底，配合前端 YouTube IFrame 同步播放引擎确保任何链接必能导入学习
- */
-
+/** Public YouTube metadata and subtitles. A playable iframe is not evidence of a transcript. */
 import { alignCaptionTranslations as alignZhToEn } from './caption-alignment'
+import { fetchPublisherTranscript, transcriptUrlFromDescription } from './publisher-transcript'
+import { parseSrtOrVtt } from './transcript-parser'
 
 export interface YoutubeSentence {
   i: number
@@ -26,6 +22,8 @@ export interface YoutubeImportPayload {
   audioUrl: string
   sentences: YoutubeSentence[]
   hasCaptions: boolean
+  captionSource?: 'track' | 'panel' | 'publisher'
+  captionIssue?: 'no_english' | 'unavailable' | 'busy' | 'partial'
 }
 
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/
@@ -97,6 +95,14 @@ function parseJson3Cues(data: {
 
 function parseXmlCues(xml: string): RawCue[] {
   const cues: RawCue[] = []
+  // srv3 times are milliseconds. <s> boundaries do not imply word boundaries.
+  for (const [, attrs, body] of xml.matchAll(/<p\b([^>]*)>([\s\S]*?)<\/p>/gi)) {
+    const ms = Number(/\bt=["'](\d+)["']/.exec(attrs)?.[1])
+    const dur = Number(/\bd=["'](\d+)["']/.exec(attrs)?.[1] ?? 2500)
+    const text = decodeHtmlEntities(body.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ''))
+    if (Number.isFinite(ms) && text) cues.push({ start: ms / 1000, end: (ms + Math.max(400, dur)) / 1000, text })
+  }
+  if (cues.length) return cues
   const re = /<text\b([^>]*)>([\s\S]*?)<\/text>/gi
   let m: RegExpExecArray | null
   while ((m = re.exec(xml)) !== null) {
@@ -142,27 +148,39 @@ function mergeCuesIntoSentences(cues: RawCue[]): RawCue[] {
   return merged
 }
 
-async function fetchCaptionTrack(baseUrl: string, tlang?: string): Promise<RawCue[]> {
+function readTrack(text: string): RawCue[] {
+  const body = text.trim()
+  if (body.startsWith('{')) return parseJson3Cues(JSON.parse(body))
+  if (body.startsWith('WEBVTT')) return parseSrtOrVtt(body).map(({ start, end, en }) => ({ start, end, text: en }))
+  if (body.startsWith('<')) return parseXmlCues(body)
+  return []
+}
+
+async function fetchCaptionTrack(baseUrl: string, signal: AbortSignal, tlang?: string): Promise<RawCue[]> {
   try {
     const u = new URL(baseUrl)
+    if (u.protocol !== 'https:' || u.username || u.password || u.port ||
+      !/^(?:[a-z0-9-]+\.)*youtube\.com$/.test(u.hostname) || u.pathname !== '/api/timedtext') return []
     u.searchParams.set('fmt', 'json3')
     if (tlang) u.searchParams.set('tlang', tlang)
-    const res = await fetch(u.toString(), {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      },
-      signal: AbortSignal.timeout(8_000),
-    })
-    if (!res.ok) return []
-    const text = await res.text()
-    if (!text.trim()) return []
-    if (text.trim().startsWith('{')) {
-      return parseJson3Cues(JSON.parse(text))
+    // Some tracks expose only their original XML. Keep the signed URL byte-for-byte intact.
+    const urls = !tlang && u.href !== baseUrl ? [u.href, baseUrl] : [u.href]
+    for (const url of urls) {
+      if (signal.aborted) break
+      const res = await fetch(url, { signal, redirect: 'error' })
+      if (!res.ok) {
+        await res.body?.cancel()
+        if (res.status === 400) continue
+        return []
+      }
+      const body = await res.text()
+      try {
+        const rows = readTrack(body).filter(row => row.start >= 0 && row.end > row.start && Number.isFinite(row.end))
+        if (rows.length) return rows.sort((a, b) => a.start - b.start)
+      } catch { /* malformed JSON3: try the native format */ }
     }
-    return parseXmlCues(text)
-  } catch {
-    return []
-  }
+  } catch { /* next candidate or public transcript panel */ }
+  return []
 }
 
 interface CaptionTrack {
@@ -176,6 +194,7 @@ export interface PlayerResponseShape {
     title?: string
     author?: string
     lengthSeconds?: string
+    shortDescription?: string
     thumbnail?: { thumbnails?: Array<{ url?: string; width?: number }> }
   }
   streamingData?: {
@@ -186,6 +205,7 @@ export interface PlayerResponseShape {
       itag?: number
     }>
   }
+  playerCaptionsTracklistRenderer?: { captionTracks?: CaptionTrack[] }
   captions?: {
     playerCaptionsTracklistRenderer?: {
       captionTracks?: CaptionTrack[]
@@ -193,99 +213,50 @@ export interface PlayerResponseShape {
   }
 }
 
-async function fetchInnerTubePlayer(videoId: string): Promise<PlayerResponseShape | null> {
-  // 依次尝试 ANDROID / IOS / ANDROID_TESTSUITE InnerTube 客户端（GitHub youtubei.js / yt-dlp 常用策略）
-  const clients = [
-    {
-      clientName: 'ANDROID',
-      clientVersion: '20.10.38',
-      androidSdkVersion: 34,
-      hl: 'en',
-      gl: 'US',
-      ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14; US) gzip',
-    },
-    {
-      clientName: 'IOS',
-      clientVersion: '20.10.4',
-      hl: 'en',
-      gl: 'US',
-      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)',
-    },
-    {
-      clientName: 'ANDROID_TESTSUITE',
-      clientVersion: '1.9',
-      androidSdkVersion: 30,
-      hl: 'en',
-      gl: 'US',
-      ua: 'com.google.android.youtube/1.9 (Linux; U; Android 11) gzip',
-    },
-  ]
-
-  let fallbackMeta: PlayerResponseShape | null = null
-  for (const client of clients) {
-    try {
-      const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'User-Agent': client.ua,
-        },
-        body: JSON.stringify({
-          videoId,
-          context: {
-            client: {
-              clientName: client.clientName,
-              clientVersion: client.clientVersion,
-              androidSdkVersion: client.androidSdkVersion,
-              hl: client.hl,
-              gl: client.gl,
-            },
-          },
-          contentCheckOk: true,
-          racyCheckOk: true,
-        }),
-        signal: AbortSignal.timeout(8_000),
-      })
-      if (!res.ok) continue
-      const data = await res.json() as PlayerResponseShape
-      const hasCaptions = Boolean(data?.captions?.playerCaptionsTracklistRenderer?.captionTracks?.length)
-      if (hasCaptions || data?.streamingData?.adaptiveFormats?.length) {
-        return {
-          videoDetails: data.videoDetails ?? fallbackMeta?.videoDetails,
-          streamingData: data.streamingData,
-          captions: data.captions,
-        }
-      }
-      if (data?.videoDetails?.title && !fallbackMeta) {
-        fallbackMeta = data
-      }
-    } catch {
-      // try next client
-    }
-  }
-  return fallbackMeta
+function captionTracks(player: PlayerResponseShape | null): CaptionTrack[] {
+  return player?.captions?.playerCaptionsTracklistRenderer?.captionTracks
+    ?? player?.playerCaptionsTracklistRenderer?.captionTracks ?? []
 }
 
-async function fetchWatchPageCaptions(videoId: string): Promise<PlayerResponseShape | null> {
+function englishTracks(player: PlayerResponseShape | null): CaptionTrack[] {
+  return captionTracks(player).filter(t => t.baseUrl && /^en(?:[-_]|$)/i.test(t.languageCode ?? ''))
+    .sort((a, b) => Number(a.kind === 'asr') - Number(b.kind === 'asr'))
+}
+
+async function fetchInnerTubePlayer(videoId: string, signal: AbortSignal): Promise<PlayerResponseShape | null> {
+  // One anonymous metadata request. Do not rotate clients on an upstream refusal.
+  const response = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'com.google.android.youtube/20.10.38 (Linux; U; Android 14; US) gzip' },
+    body: JSON.stringify({
+      videoId, context: { client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 34, hl: 'en', gl: 'US' } },
+    }),
+    signal,
+  })
+  if (response.ok) return await response.json() as PlayerResponseShape
+  await response.body?.cancel()
+  return null
+}
+
+async function fetchWatchPageCaptions(videoId: string, signal: AbortSignal): Promise<PlayerResponseShape | null> {
   try {
     const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         'Accept-Language': 'en-US,en;q=0.9',
       },
-      signal: AbortSignal.timeout(8_000),
+      signal,
     })
     if (!res.ok) return null
     const html = await res.text()
-    const marker = 'ytInitialPlayerResponse = '
-    const idx = html.indexOf(marker)
-    if (idx < 0) return null
-    const slice = html.slice(idx + marker.length)
+    const marker = /\bytInitialPlayerResponse(?:["']\])?\s*=\s*(?=\{)/.exec(html)
+    if (!marker) return null
+    const slice = html.slice(marker.index + marker[0].length)
     let depth = 0
     let inStr = false
     let escaped = false
     let end = -1
-    for (let i = 0; i < Math.min(slice.length, 600_000); i++) {
+    for (let i = 0; i < Math.min(slice.length, 2_000_000); i++) {
       const ch = slice[i]
       if (inStr) {
         if (escaped) escaped = false
@@ -312,39 +283,73 @@ async function fetchWatchPageCaptions(videoId: string): Promise<PlayerResponseSh
   return null
 }
 
-export async function fetchYoutubeEpisode(videoId: string): Promise<YoutubeImportPayload> {
+export async function fetchYoutubeEpisode(videoId: string, clientSignal?: AbortSignal): Promise<YoutubeImportPayload> {
   const sourceUrl = `https://www.youtube.com/watch?v=${videoId}`
-
-  // 并行拉取 oEmbed（100% 稳定元数据）与 InnerTube（流媒体 + 字幕轨）
-  const [oembed, innerTube] = await Promise.all([
-    fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(sourceUrl)}&format=json`, {
-      signal: AbortSignal.timeout(6_000),
-    })
-      .then(r => (r.ok ? r.json() as Promise<{ title?: string; author_name?: string; thumbnail_url?: string }> : null))
-      .catch(() => null),
-    fetchInnerTubePlayer(videoId),
-  ])
-
-  let playerData = innerTube
-  const hasTracks = Boolean(playerData?.captions?.playerCaptionsTracklistRenderer?.captionTracks?.length)
-  if (!hasTracks) {
-    const webData = await fetchWatchPageCaptions(videoId)
-    if (webData) {
-      playerData = {
-        videoDetails: playerData?.videoDetails ?? webData.videoDetails,
-        streamingData: playerData?.streamingData ?? webData.streamingData,
-        captions: webData.captions ?? playerData?.captions,
-      }
+  const stop = new AbortController()
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(12_000), ...(clientSignal ? [clientSignal] : [])])
+  const metadataSignal = AbortSignal.any([signal, AbortSignal.timeout(9_000)])
+  const metadata = fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(sourceUrl)}&format=json`, {
+    signal: metadataSignal,
+  }).then(r => r.ok ? r.json() as Promise<{ title?: string; author_name?: string; thumbnail_url?: string }> : null)
+    .catch(() => null)
+  // Race *usable* tracks, not metadata. A fast response without English must not mask
+  // another source, and a slow oEmbed response must not block an already usable episode.
+  const players: PlayerResponseShape[] = []
+  const byTrack = new Map<string, Promise<YoutubeImportPayload>>()
+  const attempt = async (source: Promise<PlayerResponseShape | null>) => {
+    const player = await source
+    if (player) players.push(player)
+    const urls = englishTracks(player).slice(0, 3).map(t => t.baseUrl)
+    if (!urls.length) throw new Error('No English track')
+    const key = JSON.stringify(urls)
+    if (!byTrack.has(key)) byTrack.set(key, buildYoutubeEpisode(videoId, player, null, signal))
+    const result = await byTrack.get(key)!
+    if (!result.hasCaptions) throw new Error('Empty English track')
+    if (!player?.videoDetails?.title) {
+      const extra = await metadata
+      if (extra?.title) result.title = extra.title
+      if (extra?.author_name) result.author = extra.author_name
     }
+    return result
   }
-
-  return buildYoutubeEpisode(videoId, playerData, oembed)
+  const sources = [fetchInnerTubePlayer(videoId, metadataSignal), fetchWatchPageCaptions(videoId, metadataSignal)]
+  const direct = Promise.any(sources.map(attempt))
+  // When a publisher offers its own timed English transcript, don't make a
+  // 3-hour interview wait on browser rendering. Prefer the fine-grained native
+  // timing when already available. The issuer and each timestamp are checked.
+  const publisher = Promise.any(sources.map(async source => {
+    const details = (await source)?.videoDetails
+    if (!details?.shortDescription || !transcriptUrlFromDescription(details.shortDescription)
+      || !(Number(details.lengthSeconds) > 0)) throw new Error('No publisher track')
+    return details
+  })).then(async details => {
+    const duration = Number(details.lengthSeconds)
+    const rows = await fetchPublisherTranscript(details.shortDescription!, videoId, duration, AbortSignal.any([
+      stop.signal, AbortSignal.timeout(10_000), ...(clientSignal ? [clientSignal] : []),
+    ]))
+    if (!rows.length) throw new Error('No timed publisher transcript')
+    const info = await buildYoutubeEpisode(videoId, { videoDetails: details })
+    const result: YoutubeImportPayload = { ...info, sentences: rows, hasCaptions: true, captionSource: 'publisher' }
+    return Promise.race([direct.catch(() => result), new Promise<YoutubeImportPayload>(resolve => setTimeout(() => resolve(result), 400))])
+  })
+  try {
+    return await Promise.any([direct, publisher])
+  } catch {
+    clientSignal?.throwIfAborted()
+    const details = players.find(p => p.videoDetails?.title)?.videoDetails
+    const payload = await buildYoutubeEpisode(videoId, { videoDetails: details }, details ? null : await metadata)
+    payload.captionIssue = !byTrack.size && players.some(p => captionTracks(p).length) ? 'no_english' : 'unavailable'
+    return payload
+  } finally {
+    stop.abort()
+  }
 }
 
 export async function buildYoutubeEpisode(
   videoId: string,
   playerData: PlayerResponseShape | null,
   oembed?: { title?: string; author_name?: string; thumbnail_url?: string } | null,
+  signal: AbortSignal = AbortSignal.timeout(8_000),
 ): Promise<YoutubeImportPayload> {
   const sourceUrl = `https://www.youtube.com/watch?v=${videoId}`
   const title = playerData?.videoDetails?.title || oembed?.title || `YouTube Video (${videoId})`
@@ -363,28 +368,29 @@ export async function buildYoutubeEpisode(
     })
   const audioUrl = audioFormats[0]?.url ?? ''
 
-  // 提取英文及中文双语字幕
-  const tracks = playerData?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []
-  const enTrack =
-    tracks.find(t => t.languageCode === 'en' && t.kind !== 'asr' && t.baseUrl)
-    ?? tracks.find(t => t.languageCode?.startsWith('en') && t.kind !== 'asr' && t.baseUrl)
-    ?? tracks.find(t => t.languageCode?.startsWith('en') && t.baseUrl)
-    ?? tracks.find(t => Boolean(t.baseUrl))
-
-  const zhTrack =
-    tracks.find(t => (t.languageCode === 'zh-Hans' || t.languageCode === 'zh-CN') && t.baseUrl)
-    ?? tracks.find(t => t.languageCode?.startsWith('zh') && t.baseUrl)
-
+  const tracks = captionTracks(playerData)
+  const zhTrack = tracks.find(t => /^(?:zh-Hans|zh-CN)$/i.test(t.languageCode ?? '') && t.baseUrl)
+    ?? tracks.find(t => /^zh(?:[-_]|$)/i.test(t.languageCode ?? '') && t.baseUrl)
   let sentences: YoutubeSentence[] = []
-  if (enTrack?.baseUrl) {
-    const [enRaw, zhRaw] = await Promise.all([
-      fetchCaptionTrack(enTrack.baseUrl),
-      zhTrack?.baseUrl
-        ? fetchCaptionTrack(zhTrack.baseUrl)
-        : fetchCaptionTrack(enTrack.baseUrl, 'zh-Hans'),
-    ])
-    const mergedEn = mergeCuesIntoSentences(enRaw)
-    sentences = alignZhToEn(mergedEn, zhRaw)
+  const candidates = englishTracks(playerData).slice(0, 3)
+  for (const enTrack of candidates) {
+    if (signal.aborted) break
+    const stopZh = new AbortController()
+    const zhSignal = AbortSignal.any([signal, stopZh.signal])
+    const chinese = zhTrack?.baseUrl
+      ? fetchCaptionTrack(zhTrack.baseUrl, zhSignal)
+      : fetchCaptionTrack(enTrack.baseUrl!, zhSignal, 'zh-Hans')
+    const enRaw = await fetchCaptionTrack(enTrack.baseUrl!, signal)
+    // A hanging automatic translation must never hold the English track hostage.
+    // Missing Chinese is already filled by the streaming translation queue.
+    const zhRaw = enRaw.length ? await Promise.race([
+      chinese, new Promise<RawCue[]>(resolve => setTimeout(() => resolve([]), 300)),
+    ]) : []
+    stopZh.abort()
+    if (enRaw.length) {
+      sentences = alignZhToEn(mergeCuesIntoSentences(enRaw), zhRaw.filter(cue => /\p{Script=Han}/u.test(cue.text)))
+      break
+    }
   }
 
   const finalDuration = duration || (sentences.length ? Math.round(sentences[sentences.length - 1].end) : 0)
@@ -399,6 +405,7 @@ export async function buildYoutubeEpisode(
     audioUrl,
     sentences,
     hasCaptions: sentences.length > 0,
+    captionSource: sentences.length ? 'track' : undefined,
   }
 }
 

@@ -17,11 +17,13 @@ import {
   importLocalAudioEpisode,
   importRemoteEpisode,
   importYoutubeEpisode,
+  refreshYoutubeEpisodeCaptions,
   isYoutubeUrl,
   searchPodcasts,
   searchYoutubeVideos,
 } from '../lib/podcasts'
 import type { PodcastFeedEpisode, PodcastFeedResult, PodcastSearchResult, YoutubeImportResult, YoutubeSearchResult } from '../lib/podcasts'
+import type { Playlist } from '../lib/db'
 import { fmtDuration } from '../lib/format'
 import { navigate } from '../hooks/useHashRoute'
 
@@ -77,11 +79,18 @@ function PodcastThumb({ src, title }: { src: string; title: string }) {
 export default function PodcastImportSheet({
   open,
   onClose,
+  playlists = [],
+  defaultPlaylist,
+  preferVideo = false,
 }: {
   open: boolean
   onClose: () => void
+  playlists?: Playlist[]
+  defaultPlaylist?: string
+  preferVideo?: boolean
 }) {
-  const [mode, setMode] = useState<Mode>('search')
+  const [playlistId, setPlaylistId] = useState(defaultPlaylist ?? '')
+  const [mode, setMode] = useState<Mode>(preferVideo ? 'youtube' : 'search')
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [results, setResults] = useState<PodcastSearchResult[]>([])
@@ -256,16 +265,24 @@ export default function PodcastImportSheet({
     setYtImportId(result.videoId)
     setYtError(null)
     try {
-      const video = await fetchYoutubeVideo(result.url, controller.signal)
-      if (controller.signal.aborted || !isOpenRef.current) return
-      const saved = await importYoutubeEpisode(video)
+      // The search result already has everything the iframe and library need.
+      // Persist it first, then share one caption job with the player after navigation.
+      const video = { ...result, sourceUrl: result.url, audioUrl: '', hasCaptions: false, sentences: [] }
+      const saved = await importYoutubeEpisode(video, playlistId)
+      if (!saved.sentences.length) {
+        void refreshYoutubeEpisodeCaptions(saved.slug).catch(error => {
+          if (isOpenRef.current && !playOnImport && !controller.signal.aborted) {
+            setYtError(`${saved.title} 已导入。${error instanceof Error ? error.message : '英文字幕可在播放页重试。'}`)
+          }
+        })
+      }
       if (controller.signal.aborted || !isOpenRef.current) return
       setImportedIds(prev => new Set(prev).add(video.videoId))
       if (playOnImport) {
         onClose()
         navigate(`/talk/${encodeURIComponent(saved.slug)}`)
       } else {
-        setImportNote(`已导入 ${saved.title}`)
+        setImportNote(saved.sentences.length ? `已导入 ${saved.title}` : `已导入 ${saved.title}，字幕会在后台补齐`)
       }
     } catch (error) {
       if (!controller.signal.aborted && isOpenRef.current) {
@@ -286,7 +303,7 @@ export default function PodcastImportSheet({
     ytImportRequest.current = controller
     setImportingYt(true)
     try {
-      const saved = await importYoutubeEpisode(ytPreview)
+      const saved = await importYoutubeEpisode(ytPreview, playlistId)
       if (controller.signal.aborted || !isOpenRef.current) return
       if (!openPlayer) setImportNote(`已导入 ${saved.title}`)
       if (openPlayer) {
@@ -350,7 +367,7 @@ export default function PodcastImportSheet({
         feedUrl: activeFeed.show.feedUrl,
         transcriptUrl: ep.transcriptUrl,
         description: ep.description,
-      })
+      }, playlistId)
       if (controller.signal.aborted || !isOpenRef.current) return
       setImportedIds(prev => new Set(prev).add(ep.id))
       if (!openPlayer) setImportNote(`已导入 ${saved.title}`)
@@ -374,7 +391,7 @@ export default function PodcastImportSheet({
     if (!files || !files.length) return
     setLocalError(null)
     try {
-      const saved = await importLocalAudioEpisode(files[0])
+      const saved = await importLocalAudioEpisode(files[0], playlistId)
       if (!isOpenRef.current) return
       if (playOnImport) {
         onClose()
@@ -406,6 +423,16 @@ export default function PodcastImportSheet({
             </ActionMenu>
           </div>
           <input ref={fileRef} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg" hidden onChange={e => { void onPickLocalAudio(e.target.files) }} />
+          {(playlists.length > 0 || playlistId) && <label className="playlist-destination">
+            加入听单
+            <select value={playlistId} onChange={event => setPlaylistId(event.currentTarget.value)}
+              disabled={!!ytImportId || importingYt || !!importingId}>
+              <option value="">仅导入资料库</option>
+              {playlistId && !playlists.some(list => list.id === playlistId) &&
+                <option value={playlistId} disabled>听单已删除，请重选</option>}
+              {playlists.map(list => <option key={list.id} value={list.id}>{list.title}</option>)}
+            </select>
+          </label>}
           {importNote && <p role="status" className="pod-import-note">{importNote}</p>}
           {localError && <p role="alert" className="pod-err">{localError}</p>}
 
@@ -542,7 +569,7 @@ export default function PodcastImportSheet({
                 <div role="status" className="pod-loading justify-between">
                   <span className="flex items-center gap-2">
                     <Loader2Icon className="w-4 h-4 animate-spin text-[var(--primary)]" />
-                    正在提取英文字幕并导入…
+                    正在加入资料库…
                   </span>
                   <button type="button" className="row-button" onClick={cancelYoutubeImport}>取消</button>
                 </div>

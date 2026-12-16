@@ -16,7 +16,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   }
 
   const cache = getEdgeCache(context.env)
-  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v2/${videoId}`)
+  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v3/${videoId}`)
   if (cache) {
     const hit = await cache.match(cacheKey)
     if (hit) return hit
@@ -36,13 +36,15 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   }
 
   try {
-    let payload = await fetchYoutubeEpisode(videoId)
-    if (!payload.hasCaptions && context.env.BROWSER) {
+    let payload = await fetchYoutubeEpisode(videoId, context.request.signal)
+    if (!payload.hasCaptions && context.env.BROWSER && !context.request.signal.aborted && payload.captionIssue !== 'no_english') {
       try {
         const browserPayload = await fetchBrowserYoutubeEpisode(videoId, context.env.BROWSER)
         payload = { ...browserPayload, author: browserPayload.author || payload.author, duration: browserPayload.duration || payload.duration }
-      } catch {
-        // Metadata remains importable; this empty result is never cached and the player can retry.
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        payload.captionIssue = message.includes('繁忙') ? 'busy' : message.includes('未完整加载') ? 'partial'
+          : message.includes('未找到英文') ? 'no_english' : 'unavailable'
       }
     }
     const resp = jsonResp(payload, 200, payload.hasCaptions ? 1800 : 0)

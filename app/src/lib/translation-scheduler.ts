@@ -13,6 +13,7 @@
  *   exponential backoff, provider circuit-breaker, and strict cross-episode isolation.
  */
 import type { Sentence } from './types'
+import { sentenceAt } from './timeline'
 import {
   computeSourceRevision,
   getCachedTranslationsSync,
@@ -177,15 +178,8 @@ export function selectNextTranslationBatch(params: {
   const isEligible = (s: Sentence) =>
     !translatedIds.has(s.i) && !inFlightIds.has(s.i) && !failedIds.has(s.i) && !isValidTranslationText(s.zh)
 
-  // Find anchor index around currentTime
-  let anchor = 0
-  for (let idx = 0; idx < sentences.length; idx++) {
-    if (sentences[idx].end >= currentTime) {
-      anchor = idx
-      break
-    }
-    anchor = idx
-  }
+  // Same boundary as the player: an exact cue start belongs to that cue, not the prior one.
+  const anchor = sentenceAt(sentences, currentTime)
 
   // Estimate subtitle density (sentences per minute) around anchor
   const windowStart = Math.max(0, anchor - 5)
@@ -211,6 +205,15 @@ export function selectNextTranslationBatch(params: {
   }
 
   const withContext = (priority: TranslationPriority, picked: Sentence[]): BatchSelection => {
+    // Timed publisher paragraphs can be much longer than caption cues.
+    // Bound output per request so the first paragraph does not queue behind
+    // a full article or exhaust the provider's response token budget.
+    const budget = priority === 'P0' ? 850 : 4000
+    let chars = 0
+    picked = picked.filter((s, idx) => {
+      chars += s.en.length
+      return idx === 0 || chars <= budget
+    })
     const firstIdx = sentences.indexOf(picked[0])
     const lastIdx = sentences.indexOf(picked[picked.length - 1])
     const contextBefore = firstIdx > 0
@@ -232,7 +235,12 @@ export function selectNextTranslationBatch(params: {
 
   // P1: next 1..10 sentences immediately following active sentence
   const p1Limit = params.isFirstBatch ? 5 : (params.avgMsPerSentence > 900 ? 4 : 6)
+  // Fill the normal lane with nearby rows too. Previously a 4 + 6 + 1 opening
+  // burst paid for three starts while translating only eleven sentences.
   const p1 = collectRange(anchor + 1, anchor + 10, p1Limit)
+  if (!params.urgentOnly && !params.rateLimited && p1.length && p1.length < p1Limit) {
+    p1.push(...collectRange(anchor + 11, anchor + 22, 12 - p1.length))
+  }
   if (p1.length) return withContext('P1', p1)
 
   if (params.urgentOnly) return null
@@ -423,6 +431,7 @@ export class TranslationScheduler {
    */
   ensureEpisode(input: TranslationEpisodeInput): TranslationTaskSnapshot {
     const { episodeId, sentences } = input
+    const switched = this.activeEpisodeId !== episodeId
     this.activeEpisodeId = episodeId
 
     const revision = computeSourceRevision(sentences)
@@ -500,6 +509,7 @@ export class TranslationScheduler {
         this.recomputeStatus(currentTask)
       }
     }
+    if (switched && currentTask.hydrated) this.onSeekJump(currentTask)
     if (changed) this.notify(currentTask)
     if (currentTask.hydrated && !currentTask.hideZh && currentTask.status !== 'completed') {
       this.pump()
@@ -576,14 +586,20 @@ export class TranslationScheduler {
   }
 
   private onSeekJump(task: EpisodeTask) {
-    // Abort only low-priority P3/P4 batches for this episode so P0/P1 gets immediate bandwidth
-    for (const [id, batch] of this.activeBatches) {
-      if (batch.episodeId === task.episodeId && PRIORITY_RANK[batch.priority] >= PRIORITY_RANK.P3) {
-        batch.controller.abort()
-        this.activeBatches.delete(id)
-        for (const sid of batch.sentenceIds) task.inFlightIds.delete(sid)
-      }
-    }
+    const anchor = task.sentences[sentenceAt(task.sentences, task.currentTime)]
+    // Ordinary playback often advances by 6+ seconds between cues. Do not
+    // continuously throw away useful background batches on those transitions.
+    if (!anchor || task.hideZh || task.translatedIds.has(anchor.i) || task.inFlightIds.has(anchor.i)) return
+    const counts = this.activeCounts()
+    if (counts.urgent < this.maxUrgentConcurrency || counts.normal < this.maxNormalConcurrency) return
+    // Only preempt a single stale lane, and release ownership before aborting.
+    const stale = [...this.activeBatches.values()].sort((a, b) =>
+      PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority])[0]
+    if (!stale) return
+    this.activeBatches.delete(stale.id)
+    const owner = this.tasks.get(stale.episodeId)
+    for (const sid of stale.sentenceIds) owner?.inFlightIds.delete(sid)
+    stale.controller.abort()
   }
 
   private abortBatchesForEpisode(episodeId: string, includeUrgent = true) {
@@ -614,6 +630,7 @@ export class TranslationScheduler {
     this.recomputeStatus(task)
     this.notify(task)
     if (!task.hideZh && task.status !== 'completed') {
+      if (task.episodeId === this.activeEpisodeId) this.onSeekJump(task)
       this.pump()
     }
   }
@@ -801,11 +818,13 @@ export class TranslationScheduler {
   private async runBatch(task: EpisodeTask, batch: ActiveBatch, selection: BatchSelection): Promise<void> {
     const receivedIds = new Set<number>()
     let streamError: { message: string; retryable: boolean; retryAfterMs?: number } | null = null
+    let timedOut = false
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null
 
     try {
       const requestTimeout = new Promise<never>((_, reject) => {
         timeoutHandle = setTimeout(() => {
+          timedOut = true
           batch.controller.abort()
           reject(Object.assign(new Error('翻译请求超时'), { retryable: true }))
         }, REQUEST_TIMEOUT_MS)
@@ -884,11 +903,12 @@ export class TranslationScheduler {
       }
     } finally {
       if (timeoutHandle !== null) clearTimeout(timeoutHandle)
-      this.activeBatches.delete(batch.id)
-      for (const sid of batch.sentenceIds) task.inFlightIds.delete(sid)
+      if (this.activeBatches.delete(batch.id)) {
+        for (const sid of batch.sentenceIds) task.inFlightIds.delete(sid)
+      }
     }
 
-    if (batch.controller.signal.aborted || this.tasks.get(task.episodeId) !== task || task.status === 'cancelled') {
+    if ((batch.controller.signal.aborted && !timedOut) || this.tasks.get(task.episodeId) !== task || task.status === 'cancelled') {
       if (this.tasks.get(task.episodeId) === task && task.status !== 'cancelled') {
         this.recomputeStatus(task)
         this.notify(task)
@@ -1046,7 +1066,8 @@ export class TranslationScheduler {
       sourceRevision: string
     }>,
   ): Promise<void> {
-    if (isEpisodeTombstoned(task.episodeId) || task.status === 'cancelled') return
+    if (batch.controller.signal.aborted || this.tasks.get(task.episodeId) !== task ||
+      isEpisodeTombstoned(task.episodeId) || task.status === 'cancelled') return
     const saved = await saveSentenceTranslations(task.episodeId, writes)
     if (!saved.size) return
     const elapsedSinceStart = Math.round(performance.now() - task.startedAt)
@@ -1072,7 +1093,6 @@ export class TranslationScheduler {
     for (const listener of this.listeners) {
       try { listener(task.episodeId, snap) } catch { /* ignore */ }
     }
-    void batch
   }
 }
 

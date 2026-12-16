@@ -4,6 +4,7 @@
  */
 import { db, notifyCustomEpisodes } from './db'
 import type { CustomEpisodeRecord, SubtitleTranslationRecord } from './db'
+import { organizeEpisodes } from './playlists'
 import { loadSettings } from './storage'
 import { translationScheduler } from './translation-scheduler'
 import {
@@ -54,6 +55,8 @@ export interface YoutubeImportResult {
   audioUrl: string
   sentences: Sentence[]
   hasCaptions: boolean
+  captionSource?: CustomEpisodeRecord['captionSource']
+  captionIssue?: 'no_english' | 'unavailable' | 'busy' | 'partial'
 }
 
 export type YoutubeSearchFailureCode = 'no_results' | 'rate_limited' | 'network_error' | 'parse_error' | 'invalid_query'
@@ -186,6 +189,7 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
     transcriptPartial: ep.transcriptPartial,
     timestampsUnaligned: ep.timestampsUnaligned,
     youtubeId: ep.youtubeId,
+    captionSource: ep.captionSource,
   }
 }
 
@@ -247,7 +251,15 @@ function triggerAutoTranslationIfReady(record: CustomEpisodeRecord) {
   })
 }
 
-export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<CustomEpisodeRecord> {
+async function saveImport(record: CustomEpisodeRecord, playlistId?: string) {
+  if (!playlistId) return db.customEpisodes.put(record)
+  return db.transaction('rw', db.customEpisodes, db.playlists, async () => {
+    await db.customEpisodes.put(record)
+    await organizeEpisodes([record.slug], new Map([[playlistId, true]]))
+  })
+}
+
+export async function importYoutubeEpisode(video: YoutubeImportResult, playlistId?: string): Promise<CustomEpisodeRecord> {
   const now = Date.now()
   const slug = `yt_${video.videoId}`
   unmarkEpisodeDeleted(slug)
@@ -295,6 +307,7 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
     cover: video.cover || `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`,
     audioUrl: video.audioUrl || '',
     youtubeId: video.videoId,
+    captionSource: video.sentences.length ? video.captionSource : existing?.captionSource,
     feedUrl: video.sourceUrl,
     sentences: mergedSentences,
     keywords: existing?.keywords ?? [],
@@ -303,19 +316,44 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
     addedAt: existing?.addedAt ?? now,
     updatedAt: now,
   }
-  await db.customEpisodes.put(record)
+  await saveImport(record, playlistId)
   notifyCustomEpisodes()
   triggerAutoTranslationIfReady(record)
   return record
 }
 
 /** Refresh captions on an already imported YouTube entry without routing it to audio ASR. */
-export async function refreshYoutubeEpisodeCaptions(slug: string): Promise<CustomEpisodeRecord> {
+const pendingCaptions = new Map<string, Promise<CustomEpisodeRecord>>()
+export function refreshYoutubeEpisodeCaptions(slug: string): Promise<CustomEpisodeRecord> {
+  const existing = pendingCaptions.get(slug)
+  if (existing) return existing
+  const job = loadYoutubeCaptions(slug).finally(() => {
+    if (pendingCaptions.get(slug) === job) pendingCaptions.delete(slug)
+  })
+  pendingCaptions.set(slug, job)
+  return job
+}
+
+async function loadYoutubeCaptions(slug: string): Promise<CustomEpisodeRecord> {
   const existing = await getCustomEpisode(slug)
   if (!existing?.youtubeId) throw new Error('未找到 YouTube 视频记录')
   const video = await fetchYoutubeVideo(`https://www.youtube.com/watch?v=${existing.youtubeId}`)
-  if (!video.sentences.length) throw new Error('暂时未能获取此视频的字幕，请稍后重试')
-  return importYoutubeEpisode(video)
+  if (!pendingCaptions.has(slug)) throw new Error('这期节目已移除')
+  if (!video.sentences.length) {
+    const reason = {
+      no_english: '本次只找到其他语言的字幕，未找到英文轨道。',
+      busy: '字幕服务暂时繁忙，请稍后重试。',
+      partial: '视频只加载了部分字幕，未覆盖原有文稿，请稍后重试。',
+      unavailable: '暂时无法读取英文字幕，视频仍可播放，请稍后重试。',
+    }
+    throw new Error(reason[video.captionIssue ?? 'unavailable'])
+  }
+  if (video.videoId !== existing.youtubeId) throw new Error('视频标识与原记录不一致')
+  // Automatic refresh is not a new import. Preserve the record and any playlists,
+  // and never recreate an episode the user removed while the network was pending.
+  const updated = await saveCustomEpisodeTranscript(slug, video.sentences, [], false, { captionSource: video.captionSource })
+  if (!updated || isEpisodeTombstoned(slug)) throw new Error('这期节目已移除')
+  return updated
 }
 
 export async function importRemoteEpisode(input: {
@@ -329,7 +367,7 @@ export async function importRemoteEpisode(input: {
   feedUrl?: string
   transcriptUrl?: string
   description?: string
-}): Promise<CustomEpisodeRecord> {
+}, playlistId?: string): Promise<CustomEpisodeRecord> {
   const now = Date.now()
   // Deduplicate by exact audioUrl if already imported
   const all = await db.customEpisodes.toArray()
@@ -337,10 +375,11 @@ export async function importRemoteEpisode(input: {
   if (existing) {
     if (input.transcriptUrl && !existing.transcriptUrl) {
       const updated = { ...existing, transcriptUrl: input.transcriptUrl, updatedAt: now }
-      await db.customEpisodes.put(updated)
+      await saveImport(updated, playlistId)
       notifyCustomEpisodes()
       return updated
     }
+    if (playlistId) await organizeEpisodes([existing.slug], new Map([[playlistId, true]]))
     return existing
   }
 
@@ -363,12 +402,12 @@ export async function importRemoteEpisode(input: {
     addedAt: now,
     updatedAt: now,
   }
-  await db.customEpisodes.put(record)
+  await saveImport(record, playlistId)
   notifyCustomEpisodes()
   return record
 }
 
-export async function importLocalAudioEpisode(file: File): Promise<CustomEpisodeRecord> {
+export async function importLocalAudioEpisode(file: File, playlistId?: string): Promise<CustomEpisodeRecord> {
   const now = Date.now()
   const title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || '本地音频'
   const slug = `local_${now}_${Math.random().toString(36).slice(2, 6)}`
@@ -389,12 +428,13 @@ export async function importLocalAudioEpisode(file: File): Promise<CustomEpisode
     addedAt: now,
     updatedAt: now,
   }
-  await db.customEpisodes.put(record)
+  await saveImport(record, playlistId)
   notifyCustomEpisodes()
   return record
 }
 
 export interface SaveTranscriptExtra {
+  captionSource?: CustomEpisodeRecord['captionSource']
   timestampsUnaligned?: boolean
   asrCoveredSec?: number
 }
@@ -409,9 +449,9 @@ export async function saveCustomEpisodeTranscript(
   keywords: Keyword[],
   transcriptPartial?: boolean,
   extra?: SaveTranscriptExtra,
-): Promise<void> {
+): Promise<CustomEpisodeRecord | undefined> {
   if (isEpisodeTombstoned(slug)) return
-  let savedRecord: CustomEpisodeRecord | null = null
+  let savedRecord: CustomEpisodeRecord | undefined
 
   await db.transaction('rw', [db.customEpisodes, db.subtitleTranslations], async () => {
     if (isEpisodeTombstoned(slug)) return
@@ -485,6 +525,7 @@ export async function saveCustomEpisodeTranscript(
       keywords: mergedKeywords,
       transcriptPartial,
       timestampsUnaligned: extra?.timestampsUnaligned ?? existing.timestampsUnaligned,
+      captionSource: extra?.captionSource ?? existing.captionSource,
       asrCoveredSec: extra?.asrCoveredSec ?? existing.asrCoveredSec,
       sourceRevision,
       updatedAt: now,
@@ -497,9 +538,11 @@ export async function saveCustomEpisodeTranscript(
     notifyCustomEpisodes()
     triggerAutoTranslationIfReady(savedRecord)
   }
+  return savedRecord
 }
 
 export async function deleteCustomEpisode(slug: string): Promise<void> {
+  pendingCaptions.delete(slug)
   translationScheduler.cancelEpisode(slug)
   const url = blobUrlCache.get(slug)
   if (url) {
@@ -507,6 +550,12 @@ export async function deleteCustomEpisode(slug: string): Promise<void> {
     blobUrlCache.delete(slug)
   }
   await deleteEpisodeTranslations(slug)
-  await db.customEpisodes.delete(slug)
+  await db.transaction('rw', db.customEpisodes, db.playlists, async () => {
+    await db.playlists.where('slugs').equals(slug).modify(list => {
+      list.slugs = list.slugs.filter(s => s !== slug)
+      list.updatedAt = Date.now()
+    })
+    await db.customEpisodes.delete(slug)
+  })
   notifyCustomEpisodes()
 }

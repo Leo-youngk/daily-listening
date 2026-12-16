@@ -51,14 +51,9 @@ export function hashSourceText(text: string): string {
 
 export function computeSourceRevision(sentences: ReadonlyArray<Pick<Sentence, 'i' | 'en'>>): string {
   if (!sentences.length) return 'empty'
-  const sample = sentences.length <= 24
-    ? sentences.map(s => `${s.i}:${s.en.trim()}`).join('\n')
-    : [
-      ...sentences.slice(0, 8),
-      ...sentences.slice(Math.floor(sentences.length / 2) - 4, Math.floor(sentences.length / 2) + 4),
-      ...sentences.slice(-8),
-    ].map(s => `${s.i}:${s.en.trim()}`).join('\n')
-  return `rev_${sentences.length}_${hashSourceText(sample)}`
+  // Sampling missed edits anywhere outside the first, middle and last eight lines.
+  const source = sentences.map(s => `${s.i}:${s.en.trim()}`).join('\n')
+  return `rev_${sentences.length}_${hashSourceText(source)}`
 }
 
 export function isValidTranslationText(value: unknown): value is string {
@@ -125,7 +120,7 @@ export async function hydrateEpisodeTranslations(
   sentences: ReadonlyArray<Pick<Sentence, 'i' | 'en' | 'zh'>>,
   targetLanguage = DEFAULT_TARGET_LANG,
 ): Promise<{ translations: Map<number, string>; cacheHits: number }> {
-  deletedEpisodes.delete(episodeId)
+  if (deletedEpisodes.has(episodeId)) return { translations: new Map(), cacheHits: 0 }
   const l1 = getOrCreateL1(episodeId)
   const translations = new Map<number, string>()
   let cacheHits = 0
@@ -247,8 +242,8 @@ export async function saveSentenceTranslations(
       await db.transaction('rw', [db.customEpisodes, db.subtitleTranslations], async () => {
         if (deletedEpisodes.has(episodeId)) return
         if (options.checkEpisodeExists !== false) {
-          const ep = await db.customEpisodes.get(episodeId)
-          if (!ep) return
+          // Never deserialize a full episode (often hundreds of lines + an audio blob) per SSE event.
+          if (!await db.customEpisodes.where(':id').equals(episodeId).count()) return
         }
         const keys: [string, number, string][] = recordsToWrite.map(r => [r.episodeId, r.sentenceId, r.targetLanguage])
         const existingRows = await db.subtitleTranslations.bulkGet(keys)

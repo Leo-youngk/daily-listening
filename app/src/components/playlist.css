@@ -1,0 +1,101 @@
+/* A white, scrollable library with fixed-size tap targets; inherit dark/keyboard tokens. */
+.app-main[data-tab-page="programs"] { background: var(--color-bg); }
+.programs-page .ios-tint-btn { height: 40px; padding-inline: 15px; }
+.library-quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 16px 0 8px; }
+.library-quick button {
+  --tint: #5660d6;
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 2px;
+  padding: 11px 10px 10px; border-radius: 15px; text-align: left;
+  color: var(--color-ink); background: color-mix(in srgb, var(--tint) 9%, var(--color-bg));
+}
+.library-quick button:nth-child(2) { --tint: #be670e; }
+.library-quick button:nth-child(3) { --tint: var(--primary); }
+.library-quick button:nth-child(4) { --tint: #008275; }
+.library-quick svg { width: 20px; height: 20px; color: var(--tint); }
+.library-quick span { grid-area: 2 / 1 / 3 / -1; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.library-quick small, .library-head small, .library-albums small { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--color-ink-2); }
+.library-quick button[aria-pressed="true"] { background: var(--tint); color: white; }
+.library-quick button[aria-pressed="true"] :is(svg,small) { color: inherit; }
+.library-head, .library-batch, .library-heading, .library-link, .library-resume, .playlist-option, .playlist-destination {
+  display: flex; align-items: center; gap: 8px; min-height: 44px;
+}
+.library-head { margin-top: 6px; }
+.library-head h3, .library-heading { font-size: 20px; font-weight: 720; letter-spacing: -.02em; color: var(--color-ink); }
+.library-heading { min-width: 0; gap: 3px; }
+.library-heading svg, .library-link svg, .library-clear svg { width: 17px; height: 17px; stroke-width: 2.3; flex: none; }
+.library-heading svg { color: var(--color-sub); }
+.library-link { gap: 3px; color: var(--primary); font-size: 15px; font-weight: 550; }
+.library-link:disabled { opacity: .45; }
+.library-head .library-link { margin-left: auto; flex: none; }
+.programs-page .episode-row-wrap .quiet-icon { margin-right: -9px; }
+.library-head .quiet-icon:only-of-type { margin-left: auto; }
+.library-clear { display: grid; place-items: center; width: 36px; height: 44px; margin-left: -6px; flex: none; color: var(--color-ink-2); }
+.library-clear svg { width: 25px; height: 25px; padding: 5px; background: var(--ios-fill); border-radius: 50%; }
+.library-albums {
+  display: flex; align-items: flex-start; gap: 14px; width: 100%;
+  padding: 4px 4px 10px; overflow-x: auto; scroll-snap-type: x proximity;
+}
+.library-albums button { flex: none; width: clamp(90px, 26vw, 130px); scroll-snap-align: start; text-align: left; }
+.library-albums strong, .library-albums small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.library-albums strong { margin-top: 7px; font-size: 14px; font-weight: 600; }
+.library-albums small { margin-top: 1px; color: var(--color-sub); }
+.library-art {
+  display: grid; position: relative; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 1px;
+  width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 13px;
+  background: linear-gradient(140deg, #5759ba, #5c90b5);
+}
+.library-art svg { position: absolute; place-self: center; width: 34%; height: 34%; color: white; }
+.library-art-image { position: relative; object-fit: cover; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.library-art-image:only-of-type { grid-area: 1 / 1 / -1 / -1; }
+.library-albums button[aria-pressed="true"] { color: var(--primary); }
+.library-albums button[aria-pressed="true"] .library-art { box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--primary); }
+.library-resume { width: 100%; font-size: 14px; color: var(--primary); }
+.library-resume svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+.library-resume span { flex: none; }
+.library-resume strong { font-weight: 500; color: var(--color-ink); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.library-batch { position: sticky; top: 0; z-index: 2; background: var(--color-bg); justify-content: space-between; padding-block: 4px; }
+.library-notice {
+  position: fixed; z-index: 5; bottom: var(--dock-space); left: 50%; transform: translateX(-50%);
+  color: var(--color-bg); background: var(--color-ink); padding: 10px 16px; border-radius: 22px;
+  pointer-events: none; font-size: 14px; white-space: nowrap; max-width: 90%; text-overflow: ellipsis; overflow: hidden;
+}
+.library-warning { font-size: 13px; color: var(--color-sub); padding: 10px 0; }
+.library-warning button { color: var(--primary); }
+.programs-page .episode-row-wrap + .episode-row-wrap { border-top: .5px solid var(--color-line); }
+.programs-page .episode-row-meta { flex-wrap: nowrap; }
+.programs-page .episode-row-meta-part:last-of-type { flex-shrink: 0; }
+.programs-page .episode-row-thumb { background: var(--ios-fill); }
+.programs-page .episode-row-title { overflow-wrap: anywhere; }
+.playlist-check {
+  display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex: none;
+  color: white; box-shadow: inset 0 0 0 1.5px var(--color-sub); border-radius: 50%;
+}
+[aria-pressed="true"] .playlist-check, [aria-checked="true"] .playlist-check, [aria-checked="mixed"] .playlist-check {
+  background: var(--primary); box-shadow: none;
+}
+.playlist-check svg { width: 15px; height: 15px; stroke-width: 3; }
+.playlist-option { width: 100%; min-height: 50px; gap: 12px; font-size: 16px; border-bottom: .5px solid var(--color-line); }
+.playlist-input { width: 100%; height: 46px; padding: 0 12px; border-radius: 12px; font-size: 16px; background: var(--ios-fill); margin: 8px 0; }
+.playlist-destination { justify-content: space-between; color: var(--color-ink-2); font-size: 14px; }
+.playlist-destination select { max-width: 65%; color: var(--primary); font-size: 16px; text-overflow: ellipsis; min-height: 44px; }
+.playlist-summary { padding: 8px 0; font-size: 14px; color: var(--color-ink-2); line-height: 1.5; overflow-wrap: anywhere; }
+.playlist-submit { position: sticky; bottom: 0; padding: 14px 0 2px; background: var(--color-bg); }
+.playlist-submit .pill-button { min-height: 46px; box-shadow: none; }
+@media (max-width: 370px) {
+  .library-quick { gap: 5px; }
+  .library-quick button { padding-inline: 7px; }
+  .library-quick span { font-size: 12px; }
+  .programs-page .episode-row-thumb { width: 84px; }
+  .programs-page .episode-row { gap: 8px; }
+}
+@media (min-width: 820px) {
+  .programs-page .episode-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+  .programs-page .episode-row-wrap:nth-child(2) { border-top: none; }
+  .library-quick button { grid-template-columns: auto 1fr auto; padding: 16px; gap: 10px; }
+  .library-quick span { grid-area: auto; }
+}
+.library-hint { font-size: 14px; color: var(--color-ink-2); }
+.library-batch button { min-width: 0; white-space: nowrap; }
+.library-batch button:not(:last-child) { flex: none; }
+.programs-page .episode-list { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.programs-page .episode-row-meta-part { min-width: 0; }

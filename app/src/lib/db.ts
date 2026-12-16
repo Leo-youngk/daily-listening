@@ -129,6 +129,7 @@ export interface CustomEpisodeRecord {
   audioUrl: string
   /** 若为导入的 YouTube 视频，保存 11 位视频 ID，支持内嵌视频同步播放与原生字幕精听 */
   youtubeId?: string
+  captionSource?: 'track' | 'panel' | 'publisher'
   /** 若为本地上传的音频文件，直接持久化 Blob */
   localAudioBlob?: Blob
   localAudioMime?: string
@@ -145,6 +146,14 @@ export interface CustomEpisodeRecord {
   asrCoveredSec?: number
   sourceRevision?: string
   addedAt: number
+  updatedAt: number
+}
+
+/** A list owns references, never copies of transcripts, playback state or media. */
+export interface Playlist {
+  id: string
+  title: string
+  slugs: string[]
   updatedAt: number
 }
 
@@ -174,6 +183,7 @@ class AppDB extends Dexie {
   bookChapters!: Dexie.Table<BookChapterRecord, [string, number]>
   notes!: EntityTable<SentenceNoteRecord, 'id'>
   customEpisodes!: EntityTable<CustomEpisodeRecord, 'slug'>
+  playlists!: EntityTable<Playlist, 'id'>
   aiCache!: EntityTable<AiCacheRecord, 'key'>
   subtitleTranslations!: Dexie.Table<SubtitleTranslationRecord, [string, number, string]>
 
@@ -202,6 +212,8 @@ class AppDB extends Dexie {
       aiCache: 'key, expiresAt',
       subtitleTranslations: '[episodeId+sentenceId+targetLanguage], episodeId, [episodeId+targetLanguage], updatedAt',
     })
+    // Additive only. No rewrite of existing episodes or media blobs.
+    this.version(4).stores({ playlists: 'id, updatedAt, *slugs' })
   }
 }
 

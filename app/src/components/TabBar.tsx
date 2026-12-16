@@ -6,7 +6,7 @@ import { BookIcon, PersonIcon, ReadBookIcon, ShowsIcon } from './Icons'
 type TabIcon = ComponentType<SVGProps<SVGSVGElement> & { active?: boolean }>
 
 const tabs: { key: string; label: string; path: string; Icon: TabIcon }[] = [
-  { key: 'programs', label: '节目', path: '/programs', Icon: ShowsIcon },
+  { key: 'programs', label: '资料库', path: '/programs', Icon: ShowsIcon },
   { key: 'books', label: '阅读', path: '/books', Icon: ReadBookIcon },
   { key: 'words', label: '单词', path: '/words', Icon: BookIcon },
   { key: 'me', label: '我的', path: '/me', Icon: PersonIcon },
