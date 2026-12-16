@@ -31,6 +31,8 @@ export function gateConfig(env: Env, gate: string): GateConfig {
       leaseMs: 150_000,
     }
   }
+  // Apify Free allows 5 concurrent runs account-wide; keep one in reserve.
+  if (gate === 'apify') return { rps: 2, initial: 4, min: 4, max: 4, urgentReserve: 0, leaseMs: 300_000 }
   if (gate === 'whisper') return { rps: 4, initial: 3, min: 1, max: 6, urgentReserve: 1, leaseMs: 180_000 }
   // Workers AI text models: 300 requests/minute account limit.
   return { rps: 4, initial: 4, min: 1, max: 8, urgentReserve: 1, leaseMs: 150_000 }

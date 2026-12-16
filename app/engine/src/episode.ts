@@ -107,6 +107,7 @@ export class EpisodeEngine extends DurableObject<Env> {
   private failCache: Map<string, number> | null = null
   private readonly failAttempts = new Map<string, number>()
   private readonly busyJobs = new Set<string>()
+  private repairCache: Set<string> | null = null
   private advancing: Promise<void> | null = null
   private consecutivePrimaryFailures = 0
 
@@ -125,6 +126,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS tr (cue_id TEXT PRIMARY KEY, zh TEXT NOT NULL, en_hash TEXT NOT NULL, model TEXT,
         prompt TEXT, flag TEXT NOT NULL, seq INTEGER NOT NULL, created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS tr_seq ON tr(seq);
+      CREATE TABLE IF NOT EXISTS trc (seq INTEGER PRIMARY KEY, items TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS fails (cue_id TEXT PRIMARY KEY, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL, error TEXT);
       CREATE TABLE IF NOT EXISTS repairs (cue_id TEXT PRIMARY KEY, flag TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS inflight (key TEXT PRIMARY KEY, cue_ids TEXT NOT NULL, lane TEXT NOT NULL, lease_until INTEGER NOT NULL);
@@ -142,14 +144,55 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   /* ----------------------------------------------------------------- storage */
 
+  /** Free-plan storage is metered per row: meta lives in memory and is written through only on change. */
+  private metaCache: Map<string, string> | null = null
+
+  private metaMap(): Map<string, string> {
+    if (!this.metaCache) {
+      this.metaCache = new Map(this.sql.exec<{ k: string; v: string }>('SELECT k, v FROM meta').toArray().map(r => [r.k, r.v]))
+    }
+    return this.metaCache
+  }
+
   private meta<T>(key: string, fallback: T): T {
-    const row = this.sql.exec<{ v: string }>('SELECT v FROM meta WHERE k = ?', key).toArray()[0]
-    if (!row) return fallback
-    try { return JSON.parse(row.v) as T } catch { return fallback }
+    const raw = this.metaMap().get(key)
+    if (raw === undefined) return fallback
+    try { return JSON.parse(raw) as T } catch { return fallback }
   }
 
   private setMeta(key: string, value: unknown) {
-    this.sql.exec('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', key, JSON.stringify(value))
+    const raw = JSON.stringify(value === undefined ? null : value)
+    const map = this.metaMap()
+    if (map.get(key) === raw) return
+    map.set(key, raw)
+    this.sql.exec('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', key, raw)
+  }
+
+  /* Buffered counters (metrics/costs) are flushed at most every 15 s. */
+  private metricBuffer: Record<string, number> | null = null
+  private costBuffer = new Map<string, number>()
+  private tokenBuffer = 0
+  private lastFlush = 0
+
+  private metrics(): Record<string, number> {
+    if (!this.metricBuffer) this.metricBuffer = this.meta<Record<string, number>>('metrics', {})
+    return this.metricBuffer
+  }
+
+  private flushCounters(force = false) {
+    const now = Date.now()
+    if (!force && now - this.lastFlush < 15_000) return
+    this.lastFlush = now
+    if (this.metricBuffer) this.setMeta('metrics', this.metricBuffer)
+    for (const [k, v] of this.costBuffer) {
+      if (v) this.sql.exec('INSERT INTO costs (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = v + excluded.v', k, v)
+    }
+    this.costBuffer.clear()
+    if (this.tokenBuffer) {
+      const tokens = this.tokenBuffer
+      this.tokenBuffer = 0
+      this.ctx.waitUntil(this.gateStub().reserve(`tokens:${today()}`, tokens, 0).then(() => {}).catch(() => {}))
+    }
   }
 
   private episode(): EpisodeMeta | null {
@@ -163,11 +206,13 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   private addCost(key: string, delta: number) {
     if (!delta) return
-    this.sql.exec('INSERT INTO costs (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = v + excluded.v', key, delta)
+    this.costBuffer.set(key, (this.costBuffer.get(key) ?? 0) + delta)
   }
 
   private costs(): Record<string, number> {
-    return Object.fromEntries(this.sql.exec<{ k: string; v: number }>('SELECT k, v FROM costs').toArray().map(r => [r.k, r.v]))
+    const out = Object.fromEntries(this.sql.exec<{ k: string; v: number }>('SELECT k, v FROM costs').toArray().map(r => [r.k, r.v]))
+    for (const [k, v] of this.costBuffer) out[k] = (out[k] ?? 0) + v
+    return out
   }
 
   private job(id: string): JobRow | null {
@@ -213,10 +258,31 @@ export class EpisodeEngine extends DurableObject<Env> {
     return cues
   }
 
-  private translatedIds(): Set<string> {
-    if (!this.translated) {
-      this.translated = new Set(this.sql.exec<{ cue_id: string }>('SELECT cue_id FROM tr').toArray().map(r => r.cue_id))
+  /**
+   * Translations are stored as one row per committed batch (trc), not one row per line:
+   * Free-plan storage is metered per row written. Memory keeps the latest line state.
+   */
+  private trMap: Map<string, { zh: string; flag: string; seq: number }> | null = null
+
+  private translations(): Map<string, { zh: string; flag: string; seq: number }> {
+    if (!this.trMap) {
+      const map = new Map<string, { zh: string; flag: string; seq: number }>()
+      // Rows written by the first per-line format are still read.
+      for (const r of this.sql.exec<{ cue_id: string; zh: string; flag: string; seq: number }>('SELECT cue_id, zh, flag, seq FROM tr').toArray()) {
+        map.set(r.cue_id, { zh: r.zh, flag: r.flag, seq: r.seq })
+      }
+      for (const chunk of this.sql.exec<{ seq: number; items: string }>('SELECT seq, items FROM trc ORDER BY seq').toArray()) {
+        for (const item of JSON.parse(chunk.items) as Array<{ id: string; zh: string; f: string }>) {
+          map.set(item.id, { zh: item.zh, flag: item.f, seq: chunk.seq })
+        }
+      }
+      this.trMap = map
     }
+    return this.trMap
+  }
+
+  private translatedIds(): Set<string> {
+    if (!this.translated) this.translated = new Set(this.translations().keys())
     return this.translated
   }
 
@@ -225,9 +291,20 @@ export class EpisodeEngine extends DurableObject<Env> {
     return this.glossaryCache
   }
 
+  private coverageCache: { rev: string; coverage: EngineCoverage | null; timed: boolean; source: string } | null = null
+
+  private revisionInfo(): { rev: string; coverage: EngineCoverage | null; timed: boolean; source: string } | null {
+    const rev = this.meta<string | null>('rev', null)
+    if (!rev) return null
+    if (this.coverageCache?.rev !== rev) {
+      const row = this.sql.exec<{ coverage: string; timed: number; source: string }>('SELECT coverage, timed, source FROM revs WHERE rev = ?', rev).toArray()[0]
+      this.coverageCache = { rev, coverage: row ? JSON.parse(row.coverage) as EngineCoverage : null, timed: row ? row.timed === 1 : true, source: row?.source ?? '' }
+    }
+    return this.coverageCache
+  }
+
   private coverage(): EngineCoverage | null {
-    const row = this.currentRevision()
-    return row ? JSON.parse(row.coverage) as EngineCoverage : null
+    return this.revisionInfo()?.coverage ?? null
   }
 
   /* -------------------------------------------------------------- HTTP / RPC */
@@ -367,14 +444,18 @@ export class EpisodeEngine extends DurableObject<Env> {
   private respondState(since: number, clientRev: string | null): Response {
     const episode = this.episode()
     if (!episode) return Response.json({ error: 'not_found' }, { status: 404 })
-    const row = this.currentRevision()
-    const rev = row?.rev ?? null
+    const info = this.revisionInfo()
+    const rev = info?.rev ?? null
     const cues = this.cues()
     const ids = this.cueCache?.index ?? new Map<string, number>()
-    const rows = this.sql.exec<{ cue_id: string; zh: string; seq: number }>(
-      'SELECT cue_id, zh, seq FROM tr WHERE seq > ? ORDER BY seq LIMIT 6000', since).toArray()
-    const translations = rows.filter(r => ids.has(r.cue_id)).map(r => ({ id: r.cue_id, zh: r.zh }))
-    const seq = rows.length ? rows[rows.length - 1].seq : Math.max(since, this.meta('seq', 0))
+    // Deltas come from the in-memory line map (latest version per line), selected by chunk sequence.
+    const latest = this.translations()
+    const rows: Array<{ id: string; zh: string; seq: number }> = []
+    for (const [id, t] of latest) if (t.seq > since && ids.has(id)) rows.push({ id, zh: t.zh, seq: t.seq })
+    rows.sort((a, b) => a.seq - b.seq)
+    const page = rows.slice(0, 6000)
+    const translations = page.map(r => ({ id: r.id, zh: r.zh }))
+    const seq = rows.length > 6000 ? page[page.length - 1].seq - 1 : Math.max(since, this.meta<number>('seq', 0))
     const state: EngineState & { cueDelta?: { added: EngineCue[]; removed: string[] }; more?: boolean } = {
       episodeId: episode.id,
       kind: episode.kind,
@@ -382,14 +463,14 @@ export class EpisodeEngine extends DurableObject<Env> {
       durationSec: episode.durationSec,
       revision: rev,
       cueCount: cues.length,
-      coverage: row ? JSON.parse(row.coverage) as EngineCoverage : null,
-      timed: row ? row.timed === 1 : true,
-      source: row?.source ?? null,
+      coverage: info?.coverage ?? null,
+      timed: info?.timed ?? true,
+      source: info?.source ?? null,
       progress: this.progress(),
       seq,
       translations,
       updatedAt: this.meta('updatedAt', 0),
-      ...(rows.length === 6000 ? { more: true } : {}),
+      ...(rows.length > 6000 ? { more: true } : {}),
     }
     if (rev && clientRev !== rev) {
       const old = clientRev ? this.sql.exec<{ ids: string }>('SELECT ids FROM rev_ids WHERE rev = ?', clientRev).toArray()[0] : undefined
@@ -444,7 +525,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       lanes: this.sql.exec('SELECT * FROM lanes').toArray(),
       inflight: this.sql.exec('SELECT key, lane, lease_until FROM inflight').toArray(),
       costs: this.costs(),
-      metrics: this.meta('metrics', {}),
+      metrics: this.metrics(),
       glossary: this.glossary().length,
       sources: this.sql.exec('SELECT provider, created_at, coverage FROM sources').toArray(),
     }
@@ -524,17 +605,12 @@ export class EpisodeEngine extends DurableObject<Env> {
     this.ensureLanes()
     this.updateTranslationStatus()
     await this.maybeArtifacts().catch(() => {})
+    this.flushCounters(true)
     await this.syncIndex().catch(() => {})
   }
 
   private recoverLeases() {
     const now = Date.now()
-    for (const row of this.sql.exec<{ key: string; cue_ids: string; lease_until: number }>('SELECT * FROM inflight').toArray()) {
-      if (row.lease_until < now) {
-        this.sql.exec('DELETE FROM inflight WHERE key = ?', row.key)
-        for (const id of row.cue_ids.split(',')) this.inflight.delete(id)
-      }
-    }
     this.sql.exec('DELETE FROM lanes WHERE heartbeat < ?', now - LANE_HEARTBEAT_MS * 2)
     for (const job of this.jobs()) {
       if (job.status === 'running' && job.lease_until < now && job.type !== 'apify') {
@@ -604,10 +680,10 @@ export class EpisodeEngine extends DurableObject<Env> {
       await sleep(400)
       outcome = await attempt()
     }
-    const metrics = this.meta<Record<string, unknown>>('metrics', {})
+    const metrics = this.metrics() as Record<string, unknown>
     metrics.nativeMs = Date.now() - started
     metrics.nativeOutcome = outcome.kind
-    this.setMeta('metrics', metrics)
+    this.flushCounters()
     if (outcome.meta) this.learnMeta(outcome.meta)
     const payload = JSON.stringify({ outcome: outcome.kind, reason: 'reason' in outcome ? outcome.reason : undefined })
     if (outcome.kind === 'track') {
@@ -715,6 +791,14 @@ export class EpisodeEngine extends DurableObject<Env> {
             return
           }
           reservedNow = budget.apifyRunUsd
+          const slot = await this.gateStub().acquire('apify', gateConfig(this.env, 'apify'), 1)
+          if (!slot.ok) {
+            await this.gateStub().adjust(`apify:${month()}`, -budget.apifyRunUsd)
+            reservedNow = 0
+            this.putJob(job.id, 'apify', { status: 'queued', next_at: Date.now() + Math.max(2_000, slot.waitMs ?? 2_000) })
+            return
+          }
+          ;(payload as { slot?: string }).slot = slot.lease
           payload.startedAt = Date.now()
           payload.reservedUsd = budget.apifyRunUsd
           // Persist the attempt BEFORE calling Apify, so a crash in between is recoverable by nonce.
@@ -735,6 +819,8 @@ export class EpisodeEngine extends DurableObject<Env> {
       } catch (error) {
         // A failed start is retried; the nonce lookup finds it if Apify accepted it anyway.
         if (reservedNow) await this.gateStub().adjust(`apify:${month()}`, -reservedNow).catch(() => {})
+        const slot = (payload as { slot?: string }).slot
+        if (reservedNow && slot) await this.gateStub().release('apify', gateConfig(this.env, 'apify'), slot, 'error').catch(() => {})
         if (reservedNow) this.putJob(job.id, 'apify', { payload: JSON.stringify({ ...payload, reservedUsd: 0 }) })
         const attempts = job.attempts + 1
         const retryable = (error as { retryable?: boolean }).retryable !== false
@@ -745,8 +831,9 @@ export class EpisodeEngine extends DurableObject<Env> {
     }
   }
 
-  private async finishApify(job: JobRow, payload: { actor: string; reservedUsd?: number; nonce: string }, actorId: string, status: string, datasetId: string, episode: EpisodeMeta) {
+  private async finishApify(job: JobRow, payload: { actor: string; reservedUsd?: number; nonce: string; slot?: string }, actorId: string, status: string, datasetId: string, episode: EpisodeMeta) {
     const config = this.apifyConfig()!
+    if (payload.slot) await this.gateStub().release('apify', gateConfig(this.env, 'apify'), payload.slot, 'ok').catch(() => {})
     const actor = ACTORS[actorId]
     const items = status === 'SUCCEEDED' ? await readDataset(config, datasetId) : []
     const result = summarizeItems(actor, items, episode.videoId!)
@@ -988,6 +1075,7 @@ export class EpisodeEngine extends DurableObject<Env> {
         this.saveSource(track, assessment.coverage)
         if (agreed && existingCoverage.missing.length && duration) {
           this.sql.exec('UPDATE revs SET coverage = ? WHERE rev = ?', JSON.stringify(full(duration)), existing.rev)
+          this.coverageCache = null
           this.bump()
         }
         return { suspectTruncated: assessment.suspectTruncated && !agreed }
@@ -1032,10 +1120,11 @@ export class EpisodeEngine extends DurableObject<Env> {
     this.sql.exec('DELETE FROM rev_ids WHERE rev NOT IN (SELECT rev FROM rev_ids ORDER BY created_at DESC LIMIT 40)')
     this.setMeta('rev', rev)
     this.cueCache = null
-    const metrics = this.meta<Record<string, unknown>>('metrics', {})
+    this.coverageCache = null
+    const metrics = this.metrics() as Record<string, unknown>
     if (!metrics.firstCaptionsAt) metrics.firstCaptionsAt = now
     metrics.captionsUpdatedAt = now
-    this.setMeta('metrics', metrics)
+    this.flushCounters()
     this.bump()
     const episode = this.episode()!
     this.ctx.waitUntil(this.env.STORE.put(`engine/v1/${episode.id}/captions/${rev}.json`,
@@ -1079,6 +1168,13 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   /* ----------------------------------------------------------- translation */
 
+  private repairs(): Set<string> {
+    if (!this.repairCache) {
+      this.repairCache = new Set(this.sql.exec<{ cue_id: string }>('SELECT cue_id FROM repairs WHERE done = 0').toArray().map(r => r.cue_id))
+    }
+    return this.repairCache
+  }
+
   private fails(): Map<string, number> {
     if (!this.failCache) {
       const rows = this.sql.exec<{ cue_id: string; next_at: number; attempts: number }>('SELECT cue_id, next_at, attempts FROM fails').toArray()
@@ -1114,8 +1210,18 @@ export class EpisodeEngine extends DurableObject<Env> {
     }
     if (maxPriority !== undefined && maxPriority < 4) return null
     // P4: targeted repair of flagged lines once the episode is otherwise translated.
-    const repair = this.sql.exec<{ cue_id: string }>('SELECT cue_id FROM repairs WHERE done = 0 LIMIT 12').toArray()
-      .map(r => r.cue_id).filter(id => this.cueCache?.index.has(id) && !this.inflight.has(id))
+    const now = Date.now()
+    const repair = [...this.repairs()].filter(id => {
+      if (!this.cueCache?.index.has(id) || this.inflight.has(id)) return false
+      // A repair that keeps failing keeps its first (flagged) translation.
+      if ((this.failAttempts.get(id) ?? 0) >= 3) {
+        this.sql.exec('UPDATE repairs SET done = 1 WHERE cue_id = ?', id)
+        this.repairs().delete(id)
+        return false
+      }
+      const next = this.fails().get(id)
+      return next === undefined || next <= now
+    }).slice(0, 12)
     if (repair.length) {
       const index = this.cueCache!.index
       const sorted = repair.sort((a, b) => index.get(a)! - index.get(b)!)
@@ -1157,9 +1263,9 @@ export class EpisodeEngine extends DurableObject<Env> {
     if (status !== this.meta('translationStatus', null)) {
       this.setMeta('translationStatus', status)
       if (status === 'complete') {
-        const metrics = this.meta<Record<string, unknown>>('metrics', {})
+        const metrics = this.metrics() as Record<string, unknown>
         metrics.translationDoneAt = Date.now()
-        this.setMeta('metrics', metrics)
+        this.flushCounters()
       }
       this.bump()
     }
@@ -1172,7 +1278,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     // Count work that is runnable now; lines in backoff are resumed by the alarm, not by idle lanes.
     const remaining = cues.filter(c => this.eligible(c.id)).length
     const asrPending = (this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM asr WHERE status IN ('queued','retry') AND next_at <= ?", Date.now()).toArray()[0]?.n ?? 0)
-    const repairs = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM repairs WHERE done = 0').toArray()[0]?.n ?? 0
+    const repairs = [...this.repairs()].filter(id => !this.inflight.has(id) && (this.fails().get(id) ?? 0) <= Date.now()).length
     if (!remaining && !asrPending && !repairs) return
     const maxLanes = num(this.env.MAX_LANES, 4, 1, 8)
     const concurrency = num(this.env.LANE_CONCURRENCY, 5, 1, 6)
@@ -1202,7 +1308,12 @@ export class EpisodeEngine extends DurableObject<Env> {
     const concurrency = num(this.env.LANE_CONCURRENCY, 5, 1, 6)
     const tasks = new Set<Promise<void>>()
     let processed = 0
-    const beat = () => this.sql.exec('INSERT INTO lanes (lane, heartbeat) VALUES (?, ?) ON CONFLICT(lane) DO UPDATE SET heartbeat = excluded.heartbeat', lane, Date.now())
+    let lastBeat = 0
+    const beat = () => {
+      if (Date.now() - lastBeat < 15_000) return
+      lastBeat = Date.now()
+      this.sql.exec('INSERT INTO lanes (lane, heartbeat) VALUES (?, ?) ON CONFLICT(lane) DO UPDATE SET heartbeat = excluded.heartbeat', lane, lastBeat)
+    }
     beat()
     let idleRounds = 0
     while (Date.now() < deadline && !this.meta('cancelled', false)) {
@@ -1225,6 +1336,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       await Promise.race(tasks)
     }
     await Promise.allSettled([...tasks])
+    this.flushCounters(true)
     this.sql.exec('DELETE FROM lanes WHERE lane = ?', lane)
     this.updateTranslationStatus()
     // Continuation: hand over to a fresh lane instead of exceeding the invocation wall time.
@@ -1243,11 +1355,11 @@ export class EpisodeEngine extends DurableObject<Env> {
     for (;;) {
       const result = await this.gateStub().acquire(provider.gate, config, priority)
       if (result.ok) {
-        const metrics = this.meta<Record<string, number>>('metrics', {})
+        const metrics = this.metrics()
         metrics.peakInflight = Math.max(metrics.peakInflight ?? 0, result.inflight)
         metrics.peakLimit = Math.max(metrics.peakLimit ?? 0, result.limit)
         metrics.gateWaitMs = (metrics.gateWaitMs ?? 0) + (Date.now() - started)
-        this.setMeta('metrics', metrics)
+        this.flushCounters()
         return result.lease!
       }
       if (result.reason === 'cooldown') this.setMeta('retryAt', Date.now() + (result.waitMs ?? 1000))
@@ -1267,7 +1379,8 @@ export class EpisodeEngine extends DurableObject<Env> {
     this.addCost(`${provider.gate}:requests`, 1)
     // Ling reports the billed cost per request; otherwise estimate from list prices.
     this.addCost('aiUsd', typeof reportedUsd === 'number' ? reportedUsd : input / 1e6 * price.input + output / 1e6 * price.output)
-    this.ctx.waitUntil(this.gateStub().reserve(`tokens:${today()}`, input + output, 0).then(() => {}).catch(() => {}))
+    this.tokenBuffer += input + output
+    this.flushCounters()
   }
 
   private async chooseProvider(priority: number, stubborn = false): Promise<{ provider: ProviderSpec; fallback: boolean } | null> {
@@ -1297,12 +1410,11 @@ export class EpisodeEngine extends DurableObject<Env> {
     const index = this.cueCache!.index
     const batch = plan.cueIds.map(id => cues[index.get(id)!]).filter(Boolean)
     if (!batch.length) return
+    // In-flight marks are memory only: an evicted instance also loses its requests, so the lines become eligible again.
     for (const cue of batch) this.inflight.add(cue.id)
-    this.sql.exec('INSERT INTO inflight (key, cue_ids, lane, lease_until) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET lease_until = excluded.lease_until',
-      item.key, plan.cueIds.join(','), lane, Date.now() + 150_000)
+    void lane
     const clear = () => {
       for (const cue of batch) this.inflight.delete(cue.id)
-      this.sql.exec('DELETE FROM inflight WHERE key = ?', item.key)
     }
     // A line the primary model keeps failing gets one try on the fallback model.
     const choice = await this.chooseProvider(plan.priority, (this.failAttempts.get(plan.cueIds[0]) ?? 0) >= 5)
@@ -1348,15 +1460,15 @@ export class EpisodeEngine extends DurableObject<Env> {
       accept(parser.finish())
       this.recordTokens(provider, result.promptTokens || Math.ceil(prompt.user.length / 3.5), result.completionTokens || received.size * 30, result.costUsd)
       if (!choice.fallback) this.consecutivePrimaryFailures = 0
-      const metrics = this.meta<Record<string, number>>('metrics', {})
+      const metrics = this.metrics()
       if (!metrics.firstTranslationMs && received.size) metrics.firstTranslationMs = Date.now() - (this.meta<number>('playheadAt', 0) || started)
       metrics.batches = (metrics.batches ?? 0) + 1
       metrics.batchMs = (metrics.batchMs ?? 0) + (Date.now() - started)
-      this.setMeta('metrics', metrics)
+      this.flushCounters()
       if (result.finishReason === 'length') {
-        const m = this.meta<Record<string, number>>('metrics', {})
+        const m = this.metrics()
         m.truncated = (m.truncated ?? 0) + 1
-        this.setMeta('metrics', m)
+        this.flushCounters()
       }
     } catch (error) {
       accept(parser.finish())
@@ -1372,9 +1484,9 @@ export class EpisodeEngine extends DurableObject<Env> {
         }
       }
       if (err.code === 'rate_limit') this.setMeta('retryAt', Date.now() + (retryAfterMs ?? 2_000))
-      const metrics = this.meta<Record<string, number>>('metrics', {})
+      const metrics = this.metrics()
       metrics[`err_${err.code}`] = (metrics[`err_${err.code}`] ?? 0) + 1
-      this.setMeta('metrics', metrics)
+      this.flushCounters()
     } finally {
       await this.release(provider, lease, outcome, { ms: Date.now() - started, chars, retryAfterMs })
     }
@@ -1387,11 +1499,12 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   private commitTranslations(batch: EngineCue[], received: Map<string, string>, provider: ProviderSpec, glossary: GlossaryEntry[], repair: boolean, error = 'missing') {
     const done = this.translatedIds()
+    const lines = this.translations()
     const rows = batch.map(cue => ({ cue, zh: received.get(cue.id) }))
     const dupes = duplicateFlags(rows.map(r => ({ en: r.cue.en, zh: r.zh ?? '' })))
-    let seq = this.meta<number>('seq', 0)
+    const seq = this.meta<number>('seq', 0) + 1
     const now = Date.now()
-    let wrote = 0
+    const chunk: Array<{ id: string; zh: string; f: string; h: string }> = []
     rows.forEach((row, k) => {
       // Lines without words ("34.", "1,200") need no model: digits are the translation.
       if (!row.zh && !/[A-Za-z]/.test(row.cue.en)) row.zh = row.cue.en.replace(/\.$/, '。')
@@ -1411,28 +1524,30 @@ export class EpisodeEngine extends DurableObject<Env> {
         return
       }
       const flag = dupes[k] ? 'duplicate' : checkTranslation(row.cue.en, row.zh, glossary)
-      const existing = done.has(row.cue.id)
-        ? this.sql.exec<{ flag: string }>('SELECT flag FROM tr WHERE cue_id = ?', row.cue.id).toArray()[0] : undefined
+      const existing = lines.get(row.cue.id)
       // A repair only replaces a flagged line, and only with a clean result.
       if (existing && (existing.flag === 'ok' || (repair && flag !== 'ok'))) {
-        if (repair) this.sql.exec('UPDATE repairs SET done = 1 WHERE cue_id = ?', row.cue.id)
+        if (repair) { this.sql.exec('UPDATE repairs SET done = 1 WHERE cue_id = ?', row.cue.id); this.repairs().delete(row.cue.id) }
         return
       }
-      seq++
-      this.sql.exec(`INSERT INTO tr (cue_id, zh, en_hash, model, prompt, flag, seq, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(cue_id) DO UPDATE SET zh = excluded.zh, en_hash = excluded.en_hash, model = excluded.model, prompt = excluded.prompt,
-          flag = excluded.flag, seq = excluded.seq, created_at = excluded.created_at`,
-      row.cue.id, row.zh, fnvHash(row.cue.en), provider.model, PROMPT_VERSION, flag, seq, now)
+      chunk.push({ id: row.cue.id, zh: row.zh, f: flag, h: fnvHash(row.cue.en) })
+      lines.set(row.cue.id, { zh: row.zh, flag, seq })
       done.add(row.cue.id)
-      this.sql.exec('DELETE FROM fails WHERE cue_id = ?', row.cue.id)
-      this.fails().delete(row.cue.id)
-      this.failAttempts.delete(row.cue.id)
-      wrote++
-      if (repair) this.sql.exec('UPDATE repairs SET done = 1 WHERE cue_id = ?', row.cue.id)
-      else if (flag !== 'ok') this.sql.exec('INSERT INTO repairs (cue_id, flag) VALUES (?, ?) ON CONFLICT(cue_id) DO NOTHING', row.cue.id, flag)
+      if (this.fails().has(row.cue.id)) {
+        this.sql.exec('DELETE FROM fails WHERE cue_id = ?', row.cue.id)
+        this.fails().delete(row.cue.id)
+        this.failAttempts.delete(row.cue.id)
+      }
+      if (repair) { this.sql.exec('UPDATE repairs SET done = 1 WHERE cue_id = ?', row.cue.id); this.repairs().delete(row.cue.id) }
+      else if (flag !== 'ok' && !this.sql.exec('SELECT 1 AS x FROM repairs WHERE cue_id = ?', row.cue.id).toArray().length) {
+        this.sql.exec('INSERT INTO repairs (cue_id, flag) VALUES (?, ?)', row.cue.id, flag)
+        this.repairs().add(row.cue.id)
+      }
     })
-    if (wrote) {
+    if (chunk.length) {
+      this.sql.exec('INSERT INTO trc (seq, items, created_at) VALUES (?, ?, ?)', seq, JSON.stringify(chunk), now)
       this.setMeta('seq', seq)
+      this.setMeta('model', provider.model)
       this.bump()
     }
   }
@@ -1500,7 +1615,8 @@ export class EpisodeEngine extends DurableObject<Env> {
     const rev = this.meta<string | null>('rev', null)
     if (!rev || progress.translation !== 'complete' || this.meta('artifactRev', null) === rev) return
     const episode = this.episode()!
-    const zh = new Map(this.sql.exec<{ cue_id: string; zh: string }>('SELECT cue_id, zh FROM tr').toArray().map(r => [r.cue_id, r.zh]))
+    const lines = this.translations()
+    const zh = new Map([...lines].map(([id, t]) => [id, t.zh]))
     const body = JSON.stringify({
       episodeId: episode.id, title: episode.title, rev, promptVersion: PROMPT_VERSION,
       cues: this.cues().map(c => ({ ...c, zh: zh.get(c.id) ?? '' })),
@@ -1525,7 +1641,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     const progress = this.progress()
     const costs = this.costs()
     const coverage = this.coverage()
-    const metrics = this.meta<Record<string, number>>('metrics', {})
+    const metrics = this.metrics()
     await this.env.DB.prepare(`INSERT INTO episodes (id, kind, title, duration_sec, caption_status, caption_detail, translation_status,
         translated, total, coverage_ratio, rev, source, cancelled, apify_usd, ai_usd, ai_in, ai_out, ai_requests, asr_sec,
         first_captions_at, translation_done_at, created_at, updated_at, heartbeat_at)

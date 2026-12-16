@@ -168,10 +168,12 @@ async function api<T>(config: ApifyConfig, method: string, path: string, body?: 
     signal: signal ?? AbortSignal.timeout(20_000),
   })
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {})
-    // Never echo upstream bodies (may contain account details) into logs or clients.
-    throw new ApifyError(`apify_http_${response.status}`, response.status,
-      response.status === 429 || response.status >= 500)
+    // Only the error type is read; upstream bodies are never logged or returned.
+    const type = await response.json().then(b => String((b as { error?: { type?: string } })?.error?.type ?? '')).catch(() => '')
+    // 402 covers both "too many concurrent runs / memory" (wait) and "no usage left" (stop).
+    const capacity = response.status === 402 && /memory|concurrent|limit-exceeded/.test(type) && !/usage|credit|payment/.test(type)
+    throw new ApifyError(`apify_http_${response.status}${type ? `:${type}` : ''}`, response.status,
+      response.status === 429 || response.status >= 500 || capacity)
   }
   return await response.json() as T
 }
