@@ -6,6 +6,13 @@ import PodcastImportSheet from '../src/components/PodcastImportSheet'
 import { db } from '../src/lib/db'
 import { refreshYoutubeEpisodeCaptions } from '../src/lib/podcasts'
 
+// These tests cover the in-app fallback used when the background engine is unreachable.
+vi.mock('../src/lib/engine-client', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/lib/engine-client')>(),
+  registerWithEngine: vi.fn(async () => false),
+  forgetEngineEpisode: vi.fn(),
+}))
+
 vi.mock('../src/components/ui/sheet', () => ({
   Sheet: ({ children }: { children: React.ReactNode }) => children,
   SheetContent: ({ children }: { children: React.ReactNode }) => createElement('div', null, children),

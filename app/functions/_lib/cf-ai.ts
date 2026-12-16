@@ -15,6 +15,8 @@ export interface AssetsBinding {
 }
 
 export interface CfEnv {
+  /** Service binding to the background content engine (app/engine). */
+  ENGINE?: { fetch: (request: Request) => Promise<Response> }
   BROWSER?: import('@cloudflare/puppeteer').BrowserWorker
   AI?: WorkersAiBinding
   ASSETS: AssetsBinding
@@ -137,15 +139,15 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
 }
 
 /** Validate every hop; automatic redirects would bypass the initial address check. */
-export async function fetchPublicHttpUrl(rawUrl: string, init: RequestInit = {}, env?: Pick<CfEnv, 'CHECK_PUBLIC_URL'>): Promise<Response> {
+export async function fetchPublicHttpUrl(rawUrl: string, init: RequestInit = {}, env?: Pick<CfEnv, 'CHECK_PUBLIC_URL'>, maxHops = 5): Promise<Response> {
   let url = assertPublicHttpUrl(rawUrl)
-  for (let hop = 0; hop <= 5; hop++) {
+  for (let hop = 0; hop <= maxHops; hop++) {
     await env?.CHECK_PUBLIC_URL?.(url)
     const response = await fetch(url.toString(), { ...init, redirect: 'manual' })
     const location = response.headers.get('location')
     if (![301, 302, 303, 307, 308].includes(response.status) || !location) return response
     await response.body?.cancel()
-    if (hop === 5) throw new Error('链接重定向次数过多')
+    if (hop === maxHops) throw new Error('链接重定向次数过多')
     url = assertPublicHttpUrl(new URL(location, url).toString())
   }
   throw new Error('链接重定向次数过多')

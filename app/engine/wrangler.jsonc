@@ -1,0 +1,58 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Background content engine. Deploy: npx wrangler deploy -c engine/wrangler.jsonc (from app/)
+  "name": "daily-listening-engine",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
+  "workers_dev": true,
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "ai": { "binding": "AI" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "daily-listening-engine", "database_id": "3137327b-6938-4bd3-b9a6-d365fd103e2d", "migrations_dir": "migrations" }
+  ],
+  // Same bucket as the audio, separate prefix: engine/v1/<episode>/...
+  "r2_buckets": [{ "binding": "STORE", "bucket_name": "daily-listening-audio" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "EPISODES", "class_name": "EpisodeEngine" },
+      { "name": "GATE", "class_name": "ProviderGate" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EpisodeEngine", "ProviderGate"] }],
+  "queues": {
+    "producers": [{ "binding": "LANES", "queue": "daily-listening-lanes" }],
+    "consumers": [{
+      "queue": "daily-listening-lanes",
+      "max_batch_size": 4,
+      "max_batch_timeout": 1,
+      "max_concurrency": 12,
+      "max_retries": 6,
+      "retry_delay": 10,
+      "dead_letter_queue": "daily-listening-lanes-dlq"
+    }]
+  },
+  "triggers": { "crons": ["*/2 * * * *"] },
+  "vars": {
+    "PUBLIC_URL": "https://daily-listening-engine.if5v.workers.dev",
+    "TRANSLATION_MODEL": "Ling-3.1-flash",
+    "FALLBACK_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "LING_RPS": "2",
+    "LING_START_INFLIGHT": "12",
+    "LING_MAX_INFLIGHT": "20",
+    "APIFY_PRIMARY_ACTOR_ID": "zinin~youtube-transcript-scraper",
+    "APIFY_FALLBACK_ACTOR_ID": "codespace~youtube-transcript-scraper",
+    "APIFY_MAX_RUN_COST": "0.02",
+    "APIFY_MONTHLY_BUDGET": "4",
+    "AI_DAILY_TOKEN_BUDGET": "12000000",
+    "FALLBACK_DAILY_CHAR_BUDGET": "100000",
+    "ASR_DAILY_SECONDS": "12000",
+    "EPISODE_MAX_COST_USD": "1",
+    "DAILY_MAX_EPISODES": "80",
+    "BACKGROUND_BATCH_CHARS": "2500",
+    "LANE_CONCURRENCY": "5",
+    "MAX_LANES": "4"
+  }
+  // Secrets (wrangler secret put -c engine/wrangler.jsonc):
+  //   LING_API_KEY, APIFY_API_TOKEN, APIFY_WEBHOOK_SECRET, ADMIN_TOKEN
+}

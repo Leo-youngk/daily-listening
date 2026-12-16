@@ -39,6 +39,8 @@ import type { TranscribePodcastResponse } from '../lib/ai'
 import { enablePodcastAsr, findPublishedEpisodeTranscript, getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
 import YouTubeEmbed from '../components/YouTubeEmbed'
 import { resolveSentenceZh, useEpisodeTranslations } from '../hooks/useEpisodeTranslations'
+import { useEngineEpisode } from '../hooks/useEngineEpisode'
+import { engineStatusText } from '../lib/engine-client'
 
 /** 字幕标注：在学的词铺底色，没学过的六级词加虚下划线；键是 normalizeTerm 后的表面形式 */
 type WordMarks = Map<string, 'learning' | 'new'>
@@ -462,6 +464,13 @@ export default function Player({ slug }: { slug: string }) {
 
   // Current playback time synced to sentence transitions/seeks for predictive subtitle buffering
   const activeSentenceStart = sentences[position.currentIdx]?.start ?? Math.max(0, getSubtitleTime())
+  // Cloud engine: captions, gap filling and whole-episode translation run without the player.
+  const refreshTalk = p.refreshTalk
+  const engine = useEngineEpisode({
+    talk,
+    time: activeSentenceStart,
+    onCaptionsChanged: useCallback(() => { void refreshTalk(slug) }, [refreshTalk, slug]),
+  })
   const {
     translations: streamedTranslations,
     task: translationTask,
@@ -471,13 +480,16 @@ export default function Player({ slug }: { slug: string }) {
     currentTime: activeSentenceStart,
     playbackRate: settings.rate,
     hideZh: settings.hideZh,
+    engineManaged: engine.managed,
   })
   const translationsRef = useRef(streamedTranslations)
   translationsRef.current = streamedTranslations
-  const translationActive = Boolean(
-    translationTask
-    && (translationTask.status === 'queued' || translationTask.status === 'running' || translationTask.status === 'retrying'),
-  )
+  const translationActive = engine.managed
+    ? engine.progress?.translation === 'running' || engine.progress?.translation === 'rate_limited'
+    : Boolean(
+      translationTask
+      && (translationTask.status === 'queued' || translationTask.status === 'running' || translationTask.status === 'retrying'),
+    )
 
   // 虚线只标六级新增词：四级基础词大多已经会了，全标出来满屏都是线
   const marks = useMemo<WordMarks>(() => {
@@ -828,29 +840,29 @@ export default function Player({ slug }: { slug: string }) {
   }, [slug, p, getSubtitleTime])
 
   useEffect(() => {
-    if (!talk?.isCustom || sentences.length > 0 || transcribing) return
+    if (engine.managed || !talk?.isCustom || sentences.length > 0 || transcribing) return
     if (!talk.youtubeId && !talk.canCheckPublishedTranscript) return
     if (navigator.onLine === false || autoCaptionAttempt.current === slug) return
     autoCaptionAttempt.current = slug
     // Automatic lookup is source-only: an absent track or a transient error
     // must not quietly submit the audio to speech recognition.
     void handleGenerateSubtitles('existing')
-  }, [handleGenerateSubtitles, sentences.length, slug, talk?.isCustom, talk?.youtubeId, talk?.canCheckPublishedTranscript, transcribing, reconnect])
+  }, [engine.managed, handleGenerateSubtitles, sentences.length, slug, talk?.isCustom, talk?.youtubeId, talk?.canCheckPublishedTranscript, transcribing, reconnect])
 
   useEffect(() => {
-    if (talk?.slug !== slug || !talk.youtubeId || !talk.transcriptPartial || !sentences.length
+    if (engine.managed || talk?.slug !== slug || !talk.youtubeId || !talk.transcriptPartial || !sentences.length
       || !(talk.duration > 0) || transcribing || navigator.onLine === false
       || autoYoutubeRepairAttempt.current === slug) return
     // Partial English is already usable. Try the deeper source search once for
     // this opening, and never make another repair just because captions changed.
     autoYoutubeRepairAttempt.current = slug
     void handleGenerateSubtitles('repair')
-  }, [handleGenerateSubtitles, sentences.length, slug, talk, transcribing, reconnect])
+  }, [engine.managed, handleGenerateSubtitles, sentences.length, slug, talk, transcribing, reconnect])
 
   // Reading and playback need a short forward buffer, not the whole audio.
   // Closing iOS may suspend work; reopening restores the last saved chunk.
   useEffect(() => {
-    if (!talk?.asrEnabled || !talk.originalAudioUrl || talk.youtubeId
+    if (engine.managed || !talk?.asrEnabled || !talk.originalAudioUrl || talk.youtubeId
       || talk.captionSource === 'rss' || (!talk.transcriptPartial && sentences.length > 0)
       || transcribing || transcribeError) return
     const refill = () => {
@@ -868,10 +880,10 @@ export default function Player({ slug }: { slug: string }) {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', refill)
     }
-  }, [talk, sentences.length, transcribing, transcribeError, handleGenerateSubtitles, getSubtitleTime])
+  }, [engine.managed, talk, sentences.length, transcribing, transcribeError, handleGenerateSubtitles, getSubtitleTime])
 
   // Quiet failure notice ONLY after automatic recovery fails. No manual translation trigger in normal flow.
-  const translationErrorBanner = !settings.hideZh && translationTask?.status === 'failed' ? (
+  const translationErrorBanner = !engine.managed && !settings.hideZh && translationTask?.status === 'failed' ? (
     <div role="status" className="player-translation-fallback">
       <span>中文翻译暂时不可用，英文字幕仍可正常使用。</span>
       <button type="button" className="row-button" onClick={retryTranslation}>重试</button>
@@ -887,6 +899,7 @@ export default function Player({ slug }: { slug: string }) {
   const finished = !!talk && position.finished
   const buffering = p.buffering && !p.loading
 
+  const engineLine = engine.managed ? engineStatusText(engine.progress, !talk?.timestampsUnaligned) : null
   const status = (
     <>
       {!p.manifestReady && !p.manifestError && <p role="status" className="player-status">正在加载节目清单…</p>}
@@ -913,7 +926,8 @@ export default function Player({ slug }: { slug: string }) {
       {displayTalk?.timestampsUnaligned && (
         <p className="player-notice">当前文稿暂无精确时间轴，可对照收听</p>
       )}
-      {displayTalk?.transcriptPartial && (
+      {engine.managed && engineLine && <p role="status" className="player-notice">{engineLine}</p>}
+      {!engine.managed && displayTalk?.transcriptPartial && (
         <div className="player-notice">
           <div className="flex items-center justify-between gap-2">
             <span>{displayTalk.youtubeId ? '当前仅获取到部分英文字幕'
@@ -932,7 +946,13 @@ export default function Player({ slug }: { slug: string }) {
     </>
   )
 
-  const missingCaptions = (textView = false) => (
+  const missingCaptions = (textView = false) => engine.managed ? (
+    <div className={cn('quiet-caption-action player-ai-sub-card', textView && 'is-text-view')}>
+      <div className="player-ai-sub-copy">
+        <strong>{engineStatusText(engine.progress) ?? '正在准备字幕'}</strong>
+      </div>
+    </div>
+  ) : (
     <div className={cn('quiet-caption-action player-ai-sub-card', textView && 'is-text-view')}>
       <div className="player-ai-sub-copy">
         <strong>{talk?.youtubeId ? '获取视频字幕' : '还没有英文字幕'}</strong>
@@ -988,7 +1008,7 @@ export default function Player({ slug }: { slug: string }) {
         />
         <ActionMenu label="播放选项">
           <MenuItem className="app-menu-item" disabled={!talk} onSelect={() => setShowWords(true)}>本集词汇</MenuItem>
-          {talk?.youtubeId && (
+          {talk?.youtubeId && !engine.managed && (
             <MenuItem className="app-menu-item" disabled={transcribing} onSelect={() => void handleGenerateSubtitles('repair')}>重新找原字幕</MenuItem>
           )}
           <MenuItem className="app-menu-item" onSelect={() => { toggleFavorite(slug); force(x => x + 1) }}>{fav ? '取消收藏' : '收藏节目'}</MenuItem>

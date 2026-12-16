@@ -8,6 +8,7 @@ import type { CustomEpisodeRecord, SubtitleTranslationRecord } from './db'
 import { organizeEpisodes } from './playlists'
 import { loadProgress, loadSettings } from './storage'
 import { translationScheduler } from './translation-scheduler'
+import { forgetEngineEpisode, registerWithEngine } from './engine-client'
 import {
   computeSourceRevision,
   DEFAULT_TARGET_LANG,
@@ -195,6 +196,8 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
     timestampsUnaligned: ep.timestampsUnaligned,
     youtubeId: ep.youtubeId,
     captionSource: ep.captionSource,
+    engineId: ep.engineId,
+    engineRev: ep.engineRev,
   }
 }
 
@@ -359,8 +362,22 @@ export async function importYoutubeEpisode(video: YoutubeImportResult, playlistI
   }
   const saved = await saveImport(record, playlistId)
   notifyCustomEpisodes()
-  primeCaptionTranslation(saved)
+  void startBackgroundProcessing(saved.slug)
   return saved
+}
+
+/**
+ * Hand the episode to the cloud engine (captions, gaps, whole-episode translation).
+ * Falls back to the in-app path only if the engine cannot be reached.
+ */
+export async function startBackgroundProcessing(slug: string): Promise<boolean> {
+  const position = loadProgress()[slug]?.pos ?? 0
+  if (await registerWithEngine(slug, position)) return true
+  const record = await db.customEpisodes.get(slug)
+  if (!record) return false
+  if (record.youtubeId && !record.sentences.length) void refreshYoutubeEpisodeCaptions(slug).catch(() => {})
+  else primeCaptionTranslation(record)
+  return false
 }
 
 /** Refresh captions on an already imported YouTube entry without routing it to audio ASR. */
@@ -423,6 +440,7 @@ export async function importRemoteEpisode(input: {
       return updated
     }
     if (playlistId) await organizeEpisodes([existing.slug], new Map([[playlistId, true]]))
+    if (!existing.engineId) void startBackgroundProcessing(existing.slug)
     return existing
   }
 
@@ -447,6 +465,7 @@ export async function importRemoteEpisode(input: {
   }
   await saveImport(record, playlistId)
   notifyCustomEpisodes()
+  void startBackgroundProcessing(slug)
   return record
 }
 
@@ -503,6 +522,11 @@ export async function saveCustomEpisodeTranscript(
     if (isEpisodeTombstoned(slug)) return
     const existing = await db.customEpisodes.get(slug)
     if (!existing || (extra?.isCurrent && !extra.isCurrent())) return
+    if (existing.engineRev) {
+      // The background engine owns this episode's captions; a late in-app result must not replace them.
+      savedRecord = existing
+      return
+    }
     if (extra?.youtubeId && extra.youtubeId !== existing.youtubeId) return
     if (extra?.captionSource === 'asr' && existing.captionSource === 'asr'
       && (existing.asrCoveredSec ?? 0) > (extra.asrCoveredSec ?? 0)) {
@@ -612,6 +636,8 @@ export async function saveCustomEpisodeTranscript(
 
 export async function deleteCustomEpisode(slug: string): Promise<void> {
   pendingCaptions.delete(slug)
+  const existing = await db.customEpisodes.get(slug)
+  if (existing) forgetEngineEpisode(existing)
   translationScheduler.cancelEpisode(slug)
   const url = blobUrlCache.get(slug)
   if (url) {
