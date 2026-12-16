@@ -41,6 +41,7 @@ import { chatStream, ProviderError } from './lib/providers.ts'
 import type { ProviderSpec } from './lib/providers.ts'
 import { AsrError, planWindows, probeMp3, recognizeWindow } from './lib/asr.ts'
 import type { Mp3Map } from './lib/asr.ts'
+import { StorageGuard, StorageGuardError } from './lib/guard.ts'
 
 interface EpisodeMeta {
   id: string
@@ -89,7 +90,12 @@ interface WorkItem {
   key: string
 }
 
-export const CODE_VERSION = '2026-12-16.4'
+export const CODE_VERSION = '2026-12-16.5'
+/**
+ * Storage calls per minute per episode that no real workload reaches (a full batch commit is
+ * at most ~2 calls per line, and an episode commits at most a couple of batches per second).
+ */
+const STORAGE_CALLS_PER_MINUTE = 30_000
 const LANE_WALL_MS = 9 * 60_000
 /** Real rounds wait seconds on a provider; ~500 fit in one lane. More than this means a spin. */
 const LANE_MAX_ROUNDS = 2_000
@@ -109,13 +115,27 @@ export class EpisodeEngine extends DurableObject<Env> {
   private failCache: Map<string, number> | null = null
   private readonly failAttempts = new Map<string, number>()
   private readonly busyJobs = new Set<string>()
+  private readonly runningLanes = new Set<string>()
   private repairCache: Set<string> | null = null
   private advancing: Promise<void> | null = null
   private consecutivePrimaryFailures = 0
 
+  /** Circuit breaker for the account-wide storage quota (see lib/guard.ts). */
+  private readonly guard = new StorageGuard({ limitPerMinute: STORAGE_CALLS_PER_MINUTE, holdMs: 10 * 60_000, maxHoldMs: 24 * 3600_000 })
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
-    this.sql = ctx.storage.sql
+    const raw = ctx.storage.sql
+    const guard = this.guard
+    // Every storage call of this class goes through exec; the guard sees all of them.
+    const exec = ((query: string, ...bindings: unknown[]) => {
+      if (guard.check()) {
+        console.error('storage guard tripped', ctx.id.toString(), guard.trips, new Date(guard.trippedUntil).toISOString())
+        throw new StorageGuardError()
+      }
+      return raw.exec(query, ...bindings)
+    }) as SqlStorage['exec']
+    this.sql = { exec, get databaseSize() { return raw.databaseSize } } as unknown as SqlStorage
     ctx.blockConcurrencyWhile(async () => this.migrate())
   }
 
@@ -313,6 +333,10 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
+    if (this.guard.tripped) {
+      // Clients treat 503 as "engine unavailable" and fall back to the in-app flow.
+      return Response.json({ error: 'storage_guard', until: this.guard.trippedUntil, trips: this.guard.trips }, { status: 503 })
+    }
     try {
       switch (`${request.method} ${url.pathname}`) {
         case 'POST /create': return await this.handleCreate(await request.json() as CreateEpisodeRequest & { id: string; device?: string })
@@ -585,6 +609,8 @@ export class EpisodeEngine extends DurableObject<Env> {
       metrics: this.metrics(),
       glossary: this.glossary().length,
       sources: this.sql.exec('SELECT provider, created_at, coverage FROM sources').toArray(),
+      storageGuardTrips: this.guard.trips,
+      runningLanes: [...this.runningLanes],
     }
   }
 
@@ -598,6 +624,7 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   /** Cron compensation: re-arm a lost alarm and mark the index row as checked. */
   async kick(): Promise<void> {
+    if (this.guard.tripped) return
     const episode = this.episode()
     if (!episode) return
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now())
@@ -605,6 +632,11 @@ export class EpisodeEngine extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    if (this.guard.tripped) {
+      // Resume after the hold; the next spin (if any) trips the guard again with a longer hold.
+      await this.ctx.storage.setAlarm(this.guard.trippedUntil + 1_000)
+      return
+    }
     if (!this.episode()) return
     await this.advance()
     // Keep a slow heartbeat while anything is unfinished; stop when idle.
@@ -1368,7 +1400,6 @@ export class EpisodeEngine extends DurableObject<Env> {
       const episode = this.episode()!
       this.ctx.waitUntil(this.env.LANES.send({ episodeId: episode.id, lane }).catch(() => {
         // Queue unavailable: run the lane here so work never depends on a single component.
-        this.sql.exec('DELETE FROM lanes WHERE lane = ?', lane)
         return this.runLane(lane)
       }))
     }
@@ -1376,7 +1407,23 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   /** A lane keeps up to LANE_CONCURRENCY batches in flight until work runs out or the wall budget ends. */
   async runLane(lane: string): Promise<{ processed: number }> {
-    if (!this.episode() || this.meta('cancelled', false)) return { processed: 0 }
+    if (this.guard.tripped || !this.episode() || this.meta('cancelled', false)) return { processed: 0 }
+    // Queue delivery is at-least-once. A redelivered message for a lane that is running here, has
+    // finished, or was replaced after its registration expired must not start another loop.
+    const registered = this.sql.exec('SELECT 1 AS x FROM lanes WHERE lane = ?', lane).toArray().length > 0
+    if (this.runningLanes.has(lane) || !registered) {
+      this.metrics().duplicateLanes = (this.metrics().duplicateLanes ?? 0) + 1
+      return { processed: 0 }
+    }
+    this.runningLanes.add(lane)
+    try {
+      return await this.laneLoop(lane)
+    } finally {
+      this.runningLanes.delete(lane)
+    }
+  }
+
+  private async laneLoop(lane: string): Promise<{ processed: number }> {
     const deadline = Date.now() + LANE_WALL_MS
     const concurrency = num(this.env.LANE_CONCURRENCY, 5, 1, 6)
     const tasks = new Set<Promise<void>>()
@@ -1391,7 +1438,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     let idleRounds = 0
     let deferred = 0
     let rounds = 0
-    while (Date.now() < deadline && !this.meta('cancelled', false)) {
+    while (Date.now() < deadline && !this.guard.tripped && !this.meta('cancelled', false)) {
       beat()
       // Safety net: a real round waits seconds on a provider, so thousands of rounds mean a spin.
       // Storage reads are metered per row on the shared account quota; stop and let the alarm resume.
@@ -1435,23 +1482,22 @@ export class EpisodeEngine extends DurableObject<Env> {
     return this.env.GATE.get(this.env.GATE.idFromName('global'))
   }
 
+  /** One gate RPC per acquisition: the gate queues the caller by priority instead of being polled. */
   private async acquire(provider: ProviderSpec, priority: number, maxWaitMs: number): Promise<string | null> {
     const started = Date.now()
     const config = gateConfig(this.env, provider.gate)
-    for (;;) {
-      const result = await this.gateStub().acquire(provider.gate, config, priority)
-      if (result.ok) {
-        const metrics = this.metrics()
-        metrics.peakInflight = Math.max(metrics.peakInflight ?? 0, result.inflight)
-        metrics.peakLimit = Math.max(metrics.peakLimit ?? 0, result.limit)
-        metrics.gateWaitMs = (metrics.gateWaitMs ?? 0) + (Date.now() - started)
-        this.flushCounters()
-        return result.lease!
-      }
-      if (result.reason === 'cooldown') this.setMeta('retryAt', Date.now() + (result.waitMs ?? 1000))
-      if (Date.now() - started + (result.waitMs ?? 0) > maxWaitMs) return null
-      await sleep(Math.min(2_000, Math.max(100, result.waitMs ?? 300)))
+    const result = await this.gateStub().acquireWait(provider.gate, config, priority, maxWaitMs).catch(() => null)
+    if (result?.ok) {
+      const metrics = this.metrics()
+      metrics.peakInflight = Math.max(metrics.peakInflight ?? 0, result.inflight)
+      metrics.peakLimit = Math.max(metrics.peakLimit ?? 0, result.limit)
+      metrics.gateWaitMs = (metrics.gateWaitMs ?? 0) + (Date.now() - started)
+      this.flushCounters()
+      return result.lease!
     }
+    if (result?.reason === 'cooldown') this.setMeta('retryAt', Date.now() + (result.waitMs || 1000))
+    else if (!result) await sleep(1_000)
+    return null
   }
 
   private async release(provider: ProviderSpec, lease: string, outcome: GateOutcome, detail: { ms?: number; chars?: number; retryAfterMs?: number }) {

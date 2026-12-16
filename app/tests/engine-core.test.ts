@@ -10,6 +10,7 @@ import {
 } from '../engine/src/lib/translate'
 import { byteForTime, parseMp3Map, planWindows, timeForByte } from '../engine/src/lib/asr'
 import { CODESPACE, summarizeItems, ZININ } from '../engine/src/lib/sources/apify'
+import { StorageGuard, StorageGuardError } from '../engine/src/lib/guard'
 import { sameEpisode } from '../engine/src/lib/sources/publisher'
 import { isEngineEpisodeId, podcastEpisodeId, youtubeEpisodeId } from '../shared/engine-protocol'
 import type { EngineCue } from '../shared/engine-protocol'
@@ -200,5 +201,34 @@ describe('publisher identity checks and ids', () => {
     expect(podcastEpisodeId(' https://a.example/x.mp3 ')).toBe(podcastEpisodeId('https://a.example/x.mp3'))
     expect(isEngineEpisodeId(podcastEpisodeId('https://a.example/x.mp3'))).toBe(true)
     expect(isEngineEpisodeId('yt_../etc')).toBe(false)
+  })
+})
+
+describe('storage guard', () => {
+  it('trips on a spin, refuses storage while held, and holds four times longer each time', () => {
+    let now = 1_000_000
+    const guard = new StorageGuard({ limitPerMinute: 100, holdMs: 10_000, maxHoldMs: 100_000, now: () => now })
+    for (let k = 0; k < 100; k++) expect(guard.check()).toBe(false)
+    expect(guard.check()).toBe(true)
+    expect(guard.tripped).toBe(true)
+    expect(() => guard.check()).toThrow(StorageGuardError)
+    now += 10_001
+    expect(guard.tripped).toBe(false)
+    for (let k = 0; k < 100; k++) guard.check()
+    expect(guard.check()).toBe(true)
+    expect(guard.trippedUntil - now).toBe(40_000)
+    now += 40_001
+    for (let k = 0; k < 101; k++) guard.check()
+    expect(guard.trippedUntil - now).toBe(100_000)
+  })
+
+  it('never trips on a steady real workload', () => {
+    let now = 0
+    const guard = new StorageGuard({ limitPerMinute: 100, holdMs: 10_000, maxHoldMs: 100_000, now: () => now })
+    for (let k = 0; k < 10_000; k++) {
+      now += 700 // ~86 calls per minute
+      expect(guard.check()).toBe(false)
+    }
+    expect(guard.trips).toBe(0)
   })
 })

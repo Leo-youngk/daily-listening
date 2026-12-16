@@ -53,8 +53,26 @@ export interface AcquireResult {
   reason?: 'cooldown' | 'rate' | 'inflight' | 'reserved'
 }
 
+interface Waiter {
+  key: string
+  config: GateConfig
+  priority: number
+  enqueued: number
+  deadline: number
+  lastReason?: AcquireResult['reason']
+  resolve: (result: AcquireResult) => void
+}
+
 export class ProviderGate extends DurableObject<Env> {
   private readonly gates = new Map<string, GateState>()
+  /**
+   * Callers wait here instead of polling: every poll is a billed Durable Object request
+   * (Free plan: 100k/day for the whole account), and many episodes × lanes × slots polling
+   * every few hundred ms would use that up in minutes. Served in priority, then arrival order.
+   */
+  private waiters: Waiter[] = []
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null
+  private wakeAt = 0
 
   private gate(key: string, config: GateConfig): GateState {
     let state = this.gates.get(key)
@@ -120,7 +138,61 @@ export class ProviderGate extends DurableObject<Env> {
     return { ok: true, lease: id, limit: state.limit, inflight: state.leases.size }
   }
 
+  /** Acquire, waiting inside the gate up to maxWaitMs. One RPC per acquisition. */
+  acquireWait(key: string, config: GateConfig, priority: number, maxWaitMs: number): Promise<AcquireResult> {
+    const now = Date.now()
+    return new Promise(resolve => {
+      this.waiters.push({ key, config, priority, enqueued: now, deadline: now + Math.max(0, maxWaitMs), resolve })
+      this.pump()
+    })
+  }
+
+  private pump() {
+    const now = Date.now()
+    // Waiters past their deadline give up with the last reason they were refused.
+    this.waiters = this.waiters.filter(w => {
+      if (w.deadline > now) return true
+      const state = this.gates.get(w.key)
+      w.resolve({
+        ok: false, limit: state?.limit ?? 0, inflight: state?.leases.size ?? 0, reason: w.lastReason ?? 'inflight',
+        waitMs: state && state.cooldownUntil > now ? state.cooldownUntil - now : 0,
+      })
+      return false
+    })
+    this.waiters.sort((a, b) => a.priority - b.priority || a.enqueued - b.enqueued)
+    let next = Infinity
+    const blocked = new Set<string>()
+    for (const w of [...this.waiters]) {
+      if (blocked.has(w.key)) continue
+      const result = this.acquire(w.key, w.config, w.priority)
+      if (result.ok) {
+        this.waiters.splice(this.waiters.indexOf(w), 1)
+        w.resolve(result)
+        continue
+      }
+      // Later waiters of this provider have equal or lower priority: they keep waiting in order.
+      w.lastReason = result.reason
+      blocked.add(w.key)
+      next = Math.min(next, now + (result.waitMs ?? 300))
+    }
+    for (const w of this.waiters) next = Math.min(next, w.deadline)
+    this.wake(next)
+  }
+
+  private wake(at: number) {
+    if (!Number.isFinite(at)) return
+    if (this.wakeTimer && this.wakeAt <= at) return
+    if (this.wakeTimer) clearTimeout(this.wakeTimer)
+    this.wakeAt = at
+    this.wakeTimer = setTimeout(() => { this.wakeTimer = null; this.pump() }, Math.max(20, at - Date.now()))
+  }
+
   release(key: string, config: GateConfig, lease: string, outcome: GateOutcome, detail: { ms?: number; chars?: number; retryAfterMs?: number } = {}): void {
+    this.settle(key, config, lease, outcome, detail)
+    if (this.waiters.length) this.pump()
+  }
+
+  private settle(key: string, config: GateConfig, lease: string, outcome: GateOutcome, detail: { ms?: number; chars?: number; retryAfterMs?: number }): void {
     const state = this.gate(key, config)
     const known = state.leases.delete(lease)
     const now = Date.now()
@@ -188,6 +260,7 @@ export class ProviderGate extends DurableObject<Env> {
       out[key] = {
         limit: state.limit,
         inflight: [...state.leases.values()].filter(l => l.expires >= now).length,
+        waiting: this.waiters.filter(w => w.key === key).length,
         cooldownMs: Math.max(0, state.cooldownUntil - now),
         msPer1kChars: Math.round(state.latency),
         baseline: Math.round(state.baseline),
