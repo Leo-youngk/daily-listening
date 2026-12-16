@@ -138,10 +138,11 @@ async function route(request: Request, env: Env): Promise<Response> {
       if (request.method === 'POST') await gate.resetStats()
       return json(await gate.snapshot())
     }
-    const admin = /^\/v1\/admin\/episodes\/([^/]+)\/(debug|kick|selftest|retry)$/.exec(path)
+    const admin = /^\/v1\/admin\/episodes\/([^/]+)\/(debug|kick|selftest|retry|fault)$/.exec(path)
     if (admin && isEngineEpisodeId(admin[1])) {
       if (admin[2] === 'selftest') return stub(env, admin[1]).fetch(`https://do/selftest${url.search}`)
       if (admin[2] === 'retry') return stub(env, admin[1]).fetch('https://do/retry', { method: 'POST' })
+      if (admin[2] === 'fault') return stub(env, admin[1]).fetch('https://do/fault', { method: 'POST', body: await request.text() })
       return admin[2] === 'debug'
         ? stub(env, admin[1]).fetch('https://do/debug')
         : stub(env, admin[1]).fetch('https://do/kick', { method: 'POST' })

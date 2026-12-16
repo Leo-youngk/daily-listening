@@ -23,7 +23,7 @@ import {
 } from './config.ts'
 import type { GateOutcome } from './gate.ts'
 import {
-  assessTrack, combineCoverage, mergeCueLists, revisionOf, segmentSentences, untimedCues,
+  assessTrack, combineCoverage, cueId, mergeCueLists, revisionOf, segmentSentences, untimedCues,
 } from './lib/captions.ts'
 import type { SourceTrack } from './lib/captions.ts'
 import { fetchNativeYoutube } from './lib/sources/youtube-native.ts'
@@ -328,6 +328,7 @@ export class EpisodeEngine extends DurableObject<Env> {
           await this.scheduleSoon(0)
           return Response.json({ ok: true })
         }
+        case 'POST /fault': return await this.injectFault(await request.json() as { kind: string; on?: boolean; minutes?: number })
         case 'GET /selftest': return Response.json(await this.selftest(url.searchParams.get('v')))
         default: return Response.json({ error: 'not_found' }, { status: 404 })
       }
@@ -374,7 +375,15 @@ export class EpisodeEngine extends DurableObject<Env> {
       devices.add(input.device.slice(0, 64))
       this.setMeta('devices', [...devices].slice(-50))
     }
-    if (this.meta('cancelled', false)) this.setMeta('cancelled', false)
+    if (this.meta('cancelled', false)) {
+      // Imported again after a delete: resume whatever was cancelled; finished results were kept.
+      this.setMeta('cancelled', false)
+      for (const job of this.jobs()) {
+        if (job.status !== 'cancelled') continue
+        if (job.type === 'apify') this.sql.exec('DELETE FROM jobs WHERE id = ?', job.id)
+        else this.putJob(job.id, job.type, { status: 'queued', next_at: 0 })
+      }
+    }
     this.bump()
     await this.scheduleSoon(0)
     return this.respondState(0, null)
@@ -407,7 +416,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     if (!this.meta('cancelled', false)) {
       // The current line should not wait behind background batches.
       const urgent = this.nextTranslation(1)
-      if (urgent) await this.runTranslation(urgent, 'urgent').catch(() => {})
+      if (urgent) await this.runTranslation(urgent, 'urgent').catch(() => false)
       this.ensureLanes()
       await this.scheduleSoon(1_000)
     }
@@ -484,6 +493,52 @@ export class EpisodeEngine extends DurableObject<Env> {
       }
     }
     return new Response(JSON.stringify(state), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } })
+  }
+
+  /**
+   * Admin-only fault injection used by the resilience tests (never reachable from the app).
+   *   abort            — crash/evict this instance mid-work (storage survives, memory is lost)
+   *   lose_lanes       — forget every lane registration, as if queue messages were lost
+   *   apify_lost_run   — the next Apify start "loses" its run id, as if the response never arrived
+   *   provider_outage  — the primary model fails with 503 for N minutes
+   *   tiny_budget      — cap this episode's spend at almost nothing (on/off)
+   */
+  private async injectFault(input: { kind: string; on?: boolean; minutes?: number }): Promise<Response> {
+    switch (input.kind) {
+      case 'abort':
+        setTimeout(() => this.ctx.abort('fault_injection'), 50)
+        return Response.json({ ok: true })
+      case 'lose_lanes':
+        this.sql.exec('DELETE FROM lanes')
+        return Response.json({ ok: true })
+      case 'apify_lost_run':
+        this.setMeta('fault:apifyLostRun', true)
+        return Response.json({ ok: true })
+      case 'provider_outage':
+        this.setMeta('fault:outageUntil', Date.now() + (input.minutes ?? 2) * 60_000)
+        return Response.json({ ok: true })
+      case 'native_blocked':
+        this.setMeta('fault:nativeBlocked', input.on !== false)
+        return Response.json({ ok: true })
+      case 'edit_cue': {
+        // A publisher/source correction of one line: a new revision where only that line changes.
+        const cues = this.cues()
+        const info = this.revisionInfo()
+        if (!cues.length || !info?.coverage) return Response.json({ error: 'no_captions' }, { status: 409 })
+        const k = Math.floor(cues.length / 2)
+        const edited = cues.map((c, i) => i === k ? { ...c, en: `${c.en.replace(/[.?!]$/, '')}, as corrected.` } : c)
+        edited[k] = { ...edited[k], id: cueId(edited[k].start, edited[k].en) }
+        this.commitRevision(edited, info.coverage, info.source, info.timed)
+        await this.scheduleSoon(0)
+        return Response.json({ ok: true, edited: edited[k].id, old: cues[k].id })
+      }
+      case 'tiny_budget':
+        this.setMeta('budgetUsd', input.on === false ? null : 0.0001)
+        await this.scheduleSoon(0)
+        return Response.json({ ok: true })
+      default:
+        return Response.json({ error: 'unknown_fault' }, { status: 400 })
+    }
   }
 
   /** Same probes as the Worker selftest, but from this Durable Object's location. */
@@ -600,7 +655,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     // First lines should not wait for queue delivery of a lane.
     if (this.cues().length && !this.translatedIds().size && !this.inflight.size) {
       const first = this.nextTranslation(1)
-      if (first) this.ctx.waitUntil(this.runTranslation(first, 'alarm').catch(() => {}))
+      if (first) this.ctx.waitUntil(this.runTranslation(first, 'alarm').catch(() => false))
     }
     this.ensureLanes()
     this.updateTranslationStatus()
@@ -669,13 +724,16 @@ export class EpisodeEngine extends DurableObject<Env> {
       this.requestApify(reason)
       this.ctx.waitUntil(this.advanceApify(episode).catch(() => {}))
     }
-    let outcome = await Promise.race([attempt(), sleep(2_500).then(() => null)]) ?? null
+    const blockedByFault = this.meta('fault:nativeBlocked', false)
+    let outcome = blockedByFault
+      ? { kind: 'blocked' as const, meta: null, reason: 'injected' }
+      : await Promise.race([attempt(), sleep(2_500).then(() => null)]) ?? null
     if (!outcome) {
       startApify('native_slow')
       outcome = await attempt()
     }
     // YouTube's bot check on shared edge IPs is intermittent; two quick retries usually pass.
-    for (let retry = 0; retry < 2 && (outcome.kind === 'blocked' || outcome.kind === 'error'); retry++) {
+    for (let retry = 0; retry < 2 && !blockedByFault && (outcome.kind === 'blocked' || outcome.kind === 'error'); retry++) {
       if (retry === 0) startApify(`native_${outcome.kind}`)
       await sleep(400)
       outcome = await attempt()
@@ -773,6 +831,7 @@ export class EpisodeEngine extends DurableObject<Env> {
           if (payload.startedAt) {
             const found = await findRunByNonce(config, actor, payload.nonce, payload.startedAt)
             if (found) {
+              this.metrics().recoveredByNonce = (this.metrics().recoveredByNonce ?? 0) + 1
               this.putJob(job.id, 'apify', { status: 'running', provider_run: found.id, next_at: Date.now() + 2_000,
                 payload: JSON.stringify({ ...payload, reservedUsd: 0 }) })
               return
@@ -804,6 +863,14 @@ export class EpisodeEngine extends DurableObject<Env> {
           // Persist the attempt BEFORE calling Apify, so a crash in between is recoverable by nonce.
           this.putJob(job.id, 'apify', { status: 'queued', attempts: job.attempts + 1, payload: JSON.stringify(payload) })
           const run = await startRun(config, actor, episode.videoId!, payload.nonce, episode.id)
+          if (this.meta('fault:apifyLostRun', false)) {
+            // Injected: the run started on Apify but its id never reached storage.
+            this.setMeta('fault:apifyLostRun', false)
+            const metrics = this.metrics()
+            metrics.faultLostRunId = 1
+            this.putJob(job.id, 'apify', { status: 'queued', next_at: Date.now() + 2_000 })
+            return
+          }
           this.putJob(job.id, 'apify', { status: 'running', provider_run: run.id, next_at: Date.now() + 3_000, lease_until: Date.now() + actor.timeoutSec * 1000 + 60_000 })
           this.addCost('apifyRuns', 1)
           return
@@ -871,7 +938,11 @@ export class EpisodeEngine extends DurableObject<Env> {
     for (const job of this.jobs('apify')) {
       const payload = JSON.parse(job.payload ?? '{}') as { nonce?: string }
       if (payload.nonce !== input.nonce) continue
-      if (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') return Response.json({ ok: true, duplicate: true })
+      if (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled') {
+        this.metrics().apifyDuplicateWebhooks = (this.metrics().apifyDuplicateWebhooks ?? 0) + 1
+        return Response.json({ ok: true, duplicate: true })
+      }
+      this.metrics().apifyWebhooks = (this.metrics().apifyWebhooks ?? 0) + 1
       // Adopt the run id if the start response was lost; the API is re-read before trusting it.
       if (!job.provider_run && input.runId) this.putJob(job.id, 'apify', { provider_run: input.runId, status: 'running' })
       this.putJob(job.id, 'apify', { next_at: 0 })
@@ -1192,7 +1263,7 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   private nextTranslation(maxPriority?: Priority): WorkItem | null {
     const cues = this.cues()
-    if (!cues.length) return null
+    if (!cues.length || this.paused()) return null
     // Last reported position from any device; without a player the order is simply from the start.
     const playhead = this.meta<number | null>('playhead', null)
     // Spread short episodes over the available parallel slots instead of a few big batches.
@@ -1273,7 +1344,7 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   /** Ensure enough parallel lanes are running for the remaining work. */
   private ensureLanes() {
-    if (this.meta('cancelled', false)) return
+    if (this.meta('cancelled', false) || this.paused()) return
     const cues = this.cues()
     // Count work that is runnable now; lines in backoff are resumed by the alarm, not by idle lanes.
     const remaining = cues.filter(c => this.eligible(c.id)).length
@@ -1316,13 +1387,19 @@ export class EpisodeEngine extends DurableObject<Env> {
     }
     beat()
     let idleRounds = 0
+    let deferred = 0
     while (Date.now() < deadline && !this.meta('cancelled', false)) {
       beat()
+      // Work that keeps being deferred (budget, gate) must not spin: back off, then hand over to the alarm.
+      if (deferred >= 3) {
+        if (deferred >= 12 || this.paused()) break
+        await sleep(5_000)
+      }
       while (tasks.size < concurrency) {
         const item = this.nextAsr() ?? this.nextTranslation()
         if (!item) break
-        const task = (item.kind === 'asr' ? this.runAsr(item, lane) : this.runTranslation(item, lane))
-          .then(() => { processed++ }, () => {})
+        const task = (item.kind === 'asr' ? this.runAsr(item, lane).then(() => true) : this.runTranslation(item, lane))
+          .then(made => { processed++; deferred = made ? 0 : deferred + 1 }, () => { deferred++ })
           .finally(() => { tasks.delete(task) })
         tasks.add(task)
       }
@@ -1383,20 +1460,35 @@ export class EpisodeEngine extends DurableObject<Env> {
     this.flushCounters()
   }
 
+  /** Budget pause: record why, stop lanes, and re-check about once a minute (no busy retrying). */
+  private pause(reason: string) {
+    this.setMeta('pauseReason', reason)
+    this.setMeta('pausedAt', Date.now())
+    this.updateTranslationStatus()
+  }
+
+  private paused(): boolean {
+    return Boolean(this.meta<string | null>('pauseReason', null)) && Date.now() - this.meta<number>('pausedAt', 0) < 60_000
+  }
+
   private async chooseProvider(priority: number, stubborn = false): Promise<{ provider: ProviderSpec; fallback: boolean } | null> {
     const primary = primaryProvider(this.env)
     const fallback = fallbackProvider(this.env)
     const limits = budgets(this.env)
-    if ((this.costs().aiUsd ?? 0) + (this.costs().apifyUsd ?? 0) > limits.episodeUsd) {
-      this.setMeta('pauseReason', 'episode_budget')
+    const episodeCap = this.meta<number | null>('budgetUsd', null) ?? limits.episodeUsd
+    if ((this.costs().aiUsd ?? 0) + (this.costs().apifyUsd ?? 0) > episodeCap) {
+      this.pause('episode_budget')
       return null
     }
     const tokensToday = await this.gateStub().budget(`tokens:${today()}`)
     if (limits.tokensPerDay > 0 && tokensToday > limits.tokensPerDay) {
-      this.setMeta('pauseReason', 'daily_token_budget')
+      this.pause('daily_token_budget')
       return null
     }
-    if (this.meta('pauseReason', null)) this.setMeta('pauseReason', null)
+    if (this.meta('pauseReason', null)) {
+      this.setMeta('pauseReason', null)
+      this.updateTranslationStatus()
+    }
     const primaryBroken = this.meta<number>('primaryBrokenUntil', 0) > Date.now()
     const urgentFallback = (priority <= 1 && this.consecutivePrimaryFailures >= 2) || stubborn
     if (primary && !primaryBroken && !urgentFallback) return { provider: primary, fallback: false }
@@ -1404,12 +1496,13 @@ export class EpisodeEngine extends DurableObject<Env> {
     return primary ? { provider: primary, fallback: false } : null
   }
 
-  private async runTranslation(item: WorkItem, lane: string): Promise<void> {
+  /** Resolves true when a provider call was made; false when the work was deferred (budget, gate, pause). */
+  private async runTranslation(item: WorkItem, lane: string): Promise<boolean> {
     const plan = item.plan!
     const cues = this.cues()
     const index = this.cueCache!.index
     const batch = plan.cueIds.map(id => cues[index.get(id)!]).filter(Boolean)
-    if (!batch.length) return
+    if (!batch.length) return false
     // In-flight marks are memory only: an evicted instance also loses its requests, so the lines become eligible again.
     for (const cue of batch) this.inflight.add(cue.id)
     void lane
@@ -1418,18 +1511,18 @@ export class EpisodeEngine extends DurableObject<Env> {
     }
     // A line the primary model keeps failing gets one try on the fallback model.
     const choice = await this.chooseProvider(plan.priority, (this.failAttempts.get(plan.cueIds[0]) ?? 0) >= 5)
-    if (!choice) { clear(); return }
+    if (!choice) { clear(); return false }
     const { provider } = choice
     const chars = batch.reduce((n, c) => n + c.en.length, 0)
     if (choice.fallback) {
       const day = await this.gateStub().reserve(`fallback-chars:${today()}`, chars, budgets(this.env).fallbackCharsPerDay)
-      if (!day.ok) { clear(); this.setMeta('retryAt', Date.now() + 10 * 60_000); return }
+      if (!day.ok) { clear(); this.setMeta('retryAt', Date.now() + 10 * 60_000); return false }
     }
     const lease = await this.acquire(provider, plan.priority, plan.priority <= 1 ? 8_000 : 45_000)
     if (!lease) {
       if (choice.fallback) await this.gateStub().adjust(`fallback-chars:${today()}`, -chars).catch(() => {})
       clear()
-      return
+      return false
     }
     const first = plan.firstIndex
     const last = index.get(batch[batch.length - 1].id)!
@@ -1452,6 +1545,9 @@ export class EpisodeEngine extends DurableObject<Env> {
     let rawText = ''
     const started = Date.now()
     try {
+      if (!choice.fallback && this.meta<number>('fault:outageUntil', 0) > Date.now()) {
+        throw new ProviderError('upstream', 'injected_outage', 503)
+      }
       const result = await chatStream(provider, prompt.system, prompt.user, {
         maxTokens: maxTokensFor(chars, batch.length),
         signal: AbortSignal.timeout(plan.priority <= 1 ? 30_000 : 120_000),
@@ -1481,6 +1577,10 @@ export class EpisodeEngine extends DurableObject<Env> {
         if (err.code === 'auth' || err.code === 'quota' || err.code === 'bad_request') {
           // Persistent provider problem: switch to the fallback for a while, keep retrying primary later.
           this.setMeta('primaryBrokenUntil', Date.now() + 10 * 60_000)
+        } else if (err.code !== 'rate_limit' && this.consecutivePrimaryFailures >= 6) {
+          // Sustained 5xx/timeouts: use the fallback model briefly, then probe the primary again.
+          this.setMeta('primaryBrokenUntil', Date.now() + 3 * 60_000)
+          this.consecutivePrimaryFailures = 0
         }
       }
       if (err.code === 'rate_limit') this.setMeta('retryAt', Date.now() + (retryAfterMs ?? 2_000))
@@ -1495,6 +1595,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     }
     this.commitTranslations(batch, received, provider, glossary, item.kind === 'repair', errorCode)
     clear()
+    return true
   }
 
   private commitTranslations(batch: EngineCue[], received: Map<string, string>, provider: ProviderSpec, glossary: GlossaryEntry[], repair: boolean, error = 'missing') {
