@@ -720,7 +720,7 @@ export default function Player({ slug }: { slug: string }) {
     })
   }, [slug, displayTalk?.title])
 
-  // Only used when an imported episode has NO English transcript yet (ASR or YouTube caption fetch).
+  // Load missing English captions or retry an incomplete caption/transcription.
   // Once English sentences are saved, TranslationScheduler automatically streams Chinese without manual clicks.
   const handleGenerateSubtitles = useCallback(async () => {
     if (transcribing) return
@@ -730,7 +730,7 @@ export default function Player({ slug }: { slug: string }) {
       const ep = await getCustomEpisode(slug)
       if (!ep) throw new Error('未找到导入播客记录')
       if (ep.youtubeId) {
-        if (!ep.sentences.length) await refreshYoutubeEpisodeCaptions(slug)
+        if (!ep.sentences.length || ep.transcriptPartial) await refreshYoutubeEpisodeCaptions(slug)
         await p.refreshTalk(slug)
         return
       }
@@ -810,11 +810,16 @@ export default function Player({ slug }: { slug: string }) {
         <p className="player-notice">当前文稿暂无精确时间轴，可对照收听</p>
       )}
       {displayTalk?.transcriptPartial && (
-        <div className="player-notice flex items-center justify-between gap-2">
-          <span>AI 字幕仅覆盖音频前段</span>
-          {talk?.isCustom && !talk.youtubeId && !transcribing && (
-            <button type="button" className="row-button" onClick={() => void handleGenerateSubtitles()}>继续识别后续</button>
-          )}
+        <div className="player-notice">
+          <div className="flex items-center justify-between gap-2">
+            <span>{displayTalk.youtubeId ? '当前仅获取到部分英文字幕' : 'AI 字幕仅覆盖音频前段'}</span>
+            {talk?.isCustom && (
+              <button type="button" className="row-button" disabled={transcribing} onClick={() => void handleGenerateSubtitles()}>
+                {transcribing ? '正在补全…' : displayTalk.youtubeId ? '重试补全' : '继续识别后续'}
+              </button>
+            )}
+          </div>
+          {transcribeError && <p role="status" className="player-ai-sub-err">{transcribeError}</p>}
         </div>
       )}
       {translationErrorBanner}

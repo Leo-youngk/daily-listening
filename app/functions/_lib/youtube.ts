@@ -22,6 +22,8 @@ export interface YoutubeImportPayload {
   audioUrl: string
   sentences: YoutubeSentence[]
   hasCaptions: boolean
+  /** True when only part of the timed transcript was available. Do not cache as complete. */
+  transcriptPartial?: boolean
   captionSource?: 'track' | 'panel' | 'publisher'
   captionIssue?: 'no_english' | 'unavailable' | 'busy' | 'partial'
 }
@@ -432,4 +434,20 @@ export function parseYoutubeTranscriptDom(body: string, duration: number): Youtu
   }
   if (current?.text) cues.push(current)
   return alignZhToEn(mergeCuesIntoSentences(cues.filter(c => c.text && c.end > c.start)), [])
+}
+
+export function parseYoutubeTranscriptRows(rows: Array<[string, string]>, duration: number): YoutubeSentence[] {
+  const cues: RawCue[] = []
+  for (const [time, value] of rows) {
+    if (!/^\d{1,2}(?::\d{2}){1,2}$/.test(time)) continue
+    const text = value.replace(/\s+/g, ' ').trim()
+    if (!text) continue
+    const start = time.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0)
+    if (duration && start >= duration) continue
+    const previous = cues.at(-1)
+    if (previous && start <= previous.start) continue
+    if (previous) previous.end = start
+    cues.push({ start, end: Math.min(duration || Infinity, start + 6), text })
+  }
+  return alignZhToEn(mergeCuesIntoSentences(cues), [])
 }

@@ -55,6 +55,7 @@ export interface YoutubeImportResult {
   audioUrl: string
   sentences: Sentence[]
   hasCaptions: boolean
+  transcriptPartial?: boolean
   captionSource?: CustomEpisodeRecord['captionSource']
   captionIssue?: 'no_english' | 'unavailable' | 'busy' | 'partial'
 }
@@ -251,11 +252,33 @@ function triggerAutoTranslationIfReady(record: CustomEpisodeRecord) {
   })
 }
 
-async function saveImport(record: CustomEpisodeRecord, playlistId?: string) {
-  if (!playlistId) return db.customEpisodes.put(record)
-  return db.transaction('rw', db.customEpisodes, db.playlists, async () => {
+/** Keep a complete transcript or a farther-reaching partial when a retry exposes fewer cues. */
+function shouldUseYoutubeCaptions(
+  incoming: Sentence[], partial: boolean | undefined, existing?: CustomEpisodeRecord,
+): boolean {
+  if (!incoming.length) return false
+  if (!existing?.sentences.length || !partial) return true
+  if (!existing.transcriptPartial) return false
+  return incoming[0].start <= existing.sentences[0].start &&
+    incoming.at(-1)!.end >= existing.sentences.at(-1)!.end &&
+    incoming.length >= existing.sentences.length
+}
+
+async function saveImport(record: CustomEpisodeRecord, playlistId?: string): Promise<CustomEpisodeRecord> {
+  const tables = playlistId ? [db.customEpisodes, db.playlists] : [db.customEpisodes]
+  return db.transaction('rw', tables, async () => {
+    if (record.youtubeId) {
+      // A concurrent caption refresh may have saved better data while this
+      // import was reading translations or adding the video to a playlist.
+      const latest = await db.customEpisodes.get(record.slug)
+      if (latest && !shouldUseYoutubeCaptions(record.sentences, record.transcriptPartial, latest)) {
+        record = { ...record, duration: record.duration || latest.duration, sentences: latest.sentences, transcriptPartial: latest.transcriptPartial,
+          captionSource: latest.captionSource, sourceRevision: latest.sourceRevision }
+      }
+    }
     await db.customEpisodes.put(record)
-    await organizeEpisodes([record.slug], new Map([[playlistId, true]]))
+    if (playlistId) await organizeEpisodes([record.slug], new Map([[playlistId, true]]))
+    return record
   })
 }
 
@@ -264,6 +287,7 @@ export async function importYoutubeEpisode(video: YoutubeImportResult, playlistI
   const slug = `yt_${video.videoId}`
   unmarkEpisodeDeleted(slug)
   const existing = await db.customEpisodes.get(slug)
+  const acceptCaptions = shouldUseYoutubeCaptions(video.sentences, video.transcriptPartial, existing)
   const translatedByKey = new Map<string, string>()
   const translatedByHash = new Map<string, string>()
   for (const sentence of existing?.sentences ?? []) {
@@ -276,7 +300,7 @@ export async function importYoutubeEpisode(video: YoutubeImportResult, playlistI
   }
 
   let hydrated = new Map<number, string>()
-  if (video.sentences.length) {
+  if (acceptCaptions) {
     try {
       const res = await hydrateEpisodeTranslations(slug, video.sentences)
       hydrated = res.translations
@@ -285,7 +309,7 @@ export async function importYoutubeEpisode(video: YoutubeImportResult, playlistI
     }
   }
 
-  const mergedSentences = video.sentences.length
+  const mergedSentences = acceptCaptions
     ? video.sentences.map(sentence => {
       const zh = isValidTranslationText(sentence.zh)
         ? sentence.zh.trim()
@@ -295,7 +319,7 @@ export async function importYoutubeEpisode(video: YoutubeImportResult, playlistI
           || ''
       return { ...sentence, zh }
     })
-    : (existing?.sentences ?? [])
+    : []
 
   const record: CustomEpisodeRecord = {
     slug,
@@ -307,19 +331,19 @@ export async function importYoutubeEpisode(video: YoutubeImportResult, playlistI
     cover: video.cover || `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`,
     audioUrl: video.audioUrl || '',
     youtubeId: video.videoId,
-    captionSource: video.sentences.length ? video.captionSource : existing?.captionSource,
+    captionSource: acceptCaptions ? video.captionSource : undefined,
     feedUrl: video.sourceUrl,
     sentences: mergedSentences,
     keywords: existing?.keywords ?? [],
-    transcriptPartial: video.sentences.length ? undefined : existing?.transcriptPartial,
+    transcriptPartial: acceptCaptions ? video.transcriptPartial : undefined,
     sourceRevision: computeSourceRevision(mergedSentences),
     addedAt: existing?.addedAt ?? now,
     updatedAt: now,
   }
-  await saveImport(record, playlistId)
+  const saved = await saveImport(record, playlistId)
   notifyCustomEpisodes()
-  triggerAutoTranslationIfReady(record)
-  return record
+  triggerAutoTranslationIfReady(saved)
+  return saved
 }
 
 /** Refresh captions on an already imported YouTube entry without routing it to audio ASR. */
@@ -327,18 +351,18 @@ const pendingCaptions = new Map<string, Promise<CustomEpisodeRecord>>()
 export function refreshYoutubeEpisodeCaptions(slug: string): Promise<CustomEpisodeRecord> {
   const existing = pendingCaptions.get(slug)
   if (existing) return existing
-  const job = loadYoutubeCaptions(slug).finally(() => {
+  const job: Promise<CustomEpisodeRecord> = loadYoutubeCaptions(slug, (): boolean => pendingCaptions.get(slug) === job).finally(() => {
     if (pendingCaptions.get(slug) === job) pendingCaptions.delete(slug)
   })
   pendingCaptions.set(slug, job)
   return job
 }
 
-async function loadYoutubeCaptions(slug: string): Promise<CustomEpisodeRecord> {
+async function loadYoutubeCaptions(slug: string, isCurrent: () => boolean): Promise<CustomEpisodeRecord> {
   const existing = await getCustomEpisode(slug)
   if (!existing?.youtubeId) throw new Error('未找到 YouTube 视频记录')
   const video = await fetchYoutubeVideo(`https://www.youtube.com/watch?v=${existing.youtubeId}`)
-  if (!pendingCaptions.has(slug)) throw new Error('这期节目已移除')
+  if (!isCurrent()) throw new Error('这期节目已移除')
   if (!video.sentences.length) {
     const reason = {
       no_english: '本次只找到其他语言的字幕，未找到英文轨道。',
@@ -351,7 +375,9 @@ async function loadYoutubeCaptions(slug: string): Promise<CustomEpisodeRecord> {
   if (video.videoId !== existing.youtubeId) throw new Error('视频标识与原记录不一致')
   // Automatic refresh is not a new import. Preserve the record and any playlists,
   // and never recreate an episode the user removed while the network was pending.
-  const updated = await saveCustomEpisodeTranscript(slug, video.sentences, [], false, { captionSource: video.captionSource })
+  const updated = await saveCustomEpisodeTranscript(slug, video.sentences, [], video.transcriptPartial, {
+    captionSource: video.captionSource, youtubeId: video.videoId, isCurrent,
+  })
   if (!updated || isEpisodeTombstoned(slug)) throw new Error('这期节目已移除')
   return updated
 }
@@ -434,6 +460,8 @@ export async function importLocalAudioEpisode(file: File, playlistId?: string): 
 }
 
 export interface SaveTranscriptExtra {
+  youtubeId?: string
+  isCurrent?: () => boolean
   captionSource?: CustomEpisodeRecord['captionSource']
   timestampsUnaligned?: boolean
   asrCoveredSec?: number
@@ -456,7 +484,13 @@ export async function saveCustomEpisodeTranscript(
   await db.transaction('rw', [db.customEpisodes, db.subtitleTranslations], async () => {
     if (isEpisodeTombstoned(slug)) return
     const existing = await db.customEpisodes.get(slug)
-    if (!existing) return
+    if (!existing || (extra?.isCurrent && !extra.isCurrent())) return
+    if (extra?.youtubeId && extra.youtubeId !== existing.youtubeId) return
+    if (extra?.youtubeId && !shouldUseYoutubeCaptions(sentences, transcriptPartial, existing)) {
+      // A successful retry can return a shorter prefix; preserve the useful cues.
+      savedRecord = existing
+      return
+    }
 
     const existingRows = await db.subtitleTranslations
       .where('[episodeId+targetLanguage]')
