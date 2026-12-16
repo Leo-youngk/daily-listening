@@ -6,9 +6,11 @@ import type {
   CardRecord,
   CustomEpisodeRecord,
   ReviewRecord,
+  Playlist,
   SentenceNoteRecord,
   SubtitleTranslationRecord,
 } from './db'
+import { validatePlaylists } from './playlists'
 import { loadFavorites, loadProgress, loadStats } from './storage'
 import type { ProgressMap } from './types'
 
@@ -33,6 +35,7 @@ interface BackupFile extends LegacyBackup {
   bookChapters: BookChapterRecord[]
   notes: SentenceNoteRecord[]
   episodes: BackupEpisode[]
+  playlists?: Playlist[]
   subtitleTranslations?: SubtitleTranslationRecord[]
 }
 
@@ -152,10 +155,11 @@ const tables = [
   db.notes,
   db.customEpisodes,
   db.subtitleTranslations,
+  db.playlists,
 ]
 
 export async function exportBackup(): Promise<Blob> {
-  const [cards, reviews, books, bookChapters, notes, customEpisodes, subtitleTranslations] = await db.transaction('r', tables, () =>
+  const [cards, reviews, books, bookChapters, notes, customEpisodes, subtitleTranslations, playlists] = await db.transaction('r', tables, () =>
     Promise.all([
       db.cards.toArray(),
       db.reviews.toArray(),
@@ -164,6 +168,7 @@ export async function exportBackup(): Promise<Blob> {
       db.notes.toArray(),
       db.customEpisodes.toArray(),
       db.subtitleTranslations.toArray(),
+      db.playlists.toArray(),
     ]),
   )
   const local: Record<string, string> = {}
@@ -186,6 +191,7 @@ export async function exportBackup(): Promise<Blob> {
     bookChapters,
     notes,
     episodes,
+    playlists,
     subtitleTranslations,
   }
   return new Blob([JSON.stringify(file)], { type: 'application/json' })
@@ -249,6 +255,7 @@ export async function importBackup(text: string) {
   if (![books, bookChapters, notes, episodes, subtitleTranslations].every(Array.isArray)) {
     throw new Error('备份中的学习记录无效')
   }
+  const playlists = validatePlaylists(reading.playlists ?? [])
   const restoredEpisodes = episodes.map(decodeEpisode)
   const local = readLocalBackup(file.local)
   const previousLocal = new Map<string, string | null>()
@@ -309,6 +316,12 @@ export async function importBackup(text: string) {
       const newerEpisodes = restoredEpisodes.filter((episode, index) => episode.updatedAt >= (existingEpisodes[index]?.updatedAt ?? 0))
       if (newerEpisodes.length) await db.customEpisodes.bulkPut(newerEpisodes)
       counts.episodes = newerEpisodes.length
+
+      // Old backups omit playlists. Do not replace a newer local edit with an older backup.
+      for (const list of playlists) {
+        const existing = await db.playlists.get(list.id)
+        if (!existing || existing.updatedAt < list.updatedAt) await db.playlists.put(list)
+      }
 
       // Non-clobbering merge for sentence-level subtitle translations
       const validTranslations = subtitleTranslations.filter(

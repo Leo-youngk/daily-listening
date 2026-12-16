@@ -54,6 +54,7 @@ export interface ManifestItem {
   timestampsUnaligned?: boolean
   /** 导入的 YouTube 11 位视频 ID */
   youtubeId?: string
+  captionSource?: 'track' | 'panel' | 'publisher'
 }
 
 export interface Sentence {

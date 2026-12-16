@@ -1,0 +1,116 @@
+// @vitest-environment node
+import 'fake-indexeddb/auto'
+import { afterEach, expect, it, vi } from 'vitest'
+import { buildYoutubeEpisode, fetchYoutubeEpisode } from '../functions/_lib/youtube'
+import { onRequestGet } from '../functions/api/youtube/import'
+import { db } from '../src/lib/db'
+import { deleteCustomEpisode, importYoutubeEpisode, refreshYoutubeEpisodeCaptions } from '../src/lib/podcasts'
+import { TranslationScheduler, selectNextTranslationBatch } from '../src/lib/translation-scheduler'
+import { computeSourceRevision, resetTranslationStoreForTests, saveSentenceTranslations } from '../src/lib/translation-store'
+
+const videoId = 'arj7oStGLkU'
+const root = 'https://www.youtube.com/api/timedtext?v=' + videoId
+const english = { languageCode: 'en', baseUrl: root + '&lang=en' }
+const videoDetails = { title: 'Test', author: 'Demo', lengthSeconds: '90' }
+const transcript = '<timedtext><body><p t="1200" d="2200"><s>Hello</s><s> there!</s></p></body></timedtext>'
+const sentences = Array.from({ length: 100 }, (_, i) => ({ i, start: 5 * i, end: 5 * (i + 1), en: 'A line ' + i, zh: '' }))
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  resetTranslationStoreForTests()
+  await db.customEpisodes.clear()
+  await db.subtitleTranslations.clear()
+})
+
+it('uses a regional English ASR track when the preferred human track is empty, including native srv3 fallback', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    const q = new URL(url).searchParams
+    return new Response(q.get('lang') === 'en-GB' && !q.has('fmt') ? transcript : '')
+  })
+  const result = await buildYoutubeEpisode(videoId, { videoDetails, playerCaptionsTracklistRenderer: { captionTracks: [
+    english, { languageCode: 'en-GB', kind: 'asr', baseUrl: root + '&lang=en-GB' },
+  ] } })
+  expect(result.sentences).toEqual([{ i: 0, start: 1.2, end: 3.4, en: 'Hello there!', zh: '' }])
+})
+
+it('does not label the only non-English track as English or cache this as a successful transcript', async () => {
+  const player = { videoDetails, captions: { playerCaptionsTracklistRenderer: { captionTracks: [
+    { languageCode: 'es', baseUrl: root + '&lang=es' },
+  ] } } }
+  const fetcher = vi.fn(async (url: string) => url.includes('youtubei/') ? Response.json(player) : new Response(''))
+  vi.stubGlobal('fetch', fetcher)
+  const response = await onRequestGet({
+    request: new Request('https://example.org/api/youtube/import?url=' + videoId),
+    env: { ASSETS: { fetch: async () => new Response() } }, waitUntil: vi.fn(),
+  })
+  expect(response.headers.get('cache-control')).toBe('no-store')
+  expect(await response.json()).toMatchObject({ hasCaptions: false, captionIssue: 'no_english', sentences: [] })
+  expect(fetcher.mock.calls.some(([url]) => url.includes('timedtext'))).toBe(false)
+})
+
+it('races real subtitle data instead of one invalid track list, with no dependence on a translated track', async () => {
+  const player = { videoDetails, captions: { playerCaptionsTracklistRenderer: { captionTracks: [english] } } }
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.includes('youtubei/')) return Response.json({ ...player, playerCaptionsTracklistRenderer: undefined,
+      captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ ...english, baseUrl: root + '&stale=1' }] } } })
+    if (url.includes('watch?')) return new Response('var ytInitialPlayerResponse=' + JSON.stringify(player))
+    if (url.includes('stale') || url.includes('oembed')) return new Response('')
+    if (url.includes('tlang')) return new Response(null, { status: 429 })
+    return new Response('WEBVTT\n\n00:03.000 --> 00:05.200\nVisible line.')
+  })
+  const data = await fetchYoutubeEpisode(videoId)
+  expect(data.sentences[0]).toMatchObject({ start: 3, end: 5.2, en: 'Visible line.', zh: '' })
+})
+
+it('keeps known English available if the translated track hangs', async () => {
+  vi.stubGlobal('fetch', (url: string, options: RequestInit) => {
+    if (!url.includes('tlang')) return Promise.resolve(new Response(transcript))
+    return new Promise<Response>((_, reject) => options.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+  })
+  const result = await buildYoutubeEpisode(videoId, { videoDetails, playerCaptionsTracklistRenderer: { captionTracks: [english] } })
+  expect(result.sentences[0].en).toBe('Hello there!')
+}, 2000)
+
+it('never reinserts an episode removed while caption refresh was pending', async () => {
+  vi.stubGlobal('window', { dispatchEvent: vi.fn() })
+  const video = { videoId, title: 'Demo', author: '', duration: 90, cover: '', sourceUrl: '', audioUrl: '', sentences: [], hasCaptions: false }
+  const ep = await importYoutubeEpisode(video)
+  vi.stubGlobal('fetch', async () => {
+    await deleteCustomEpisode(ep.slug)
+    return Response.json({ ...video, sentences, hasCaptions: true })
+  })
+  await expect(refreshYoutubeEpisodeCaptions(ep.slug)).rejects.toThrow('已移除')
+  expect(await db.customEpisodes.count()).toBe(0)
+})
+
+it('translates the exact active cue at a shared boundary and detects edits outside earlier samples', () => {
+  const pick = selectNextTranslationBatch({
+    sentences, currentTime: 205, translatedIds: new Set(), inFlightIds: new Set(), failedIds: new Set(),
+    playbackRate: 1, avgMsPerSentence: 20, rateLimited: false, isFirstBatch: false,
+  })
+  expect(pick?.sentences[0].i).toBe(41)
+  expect(computeSourceRevision(sentences)).not.toBe(computeSourceRevision(sentences.map(s => s.i === 41 ? { ...s, en: 'Changed.' } : s)))
+})
+
+it('preempts one stale lane on a distant seek, without restarting work at every normal transition', async () => {
+  const batches: number[][] = []
+  const scheduler = new TranslationScheduler({ persistTasks: false, fetchImpl: async (_url, init) => {
+    batches.push(JSON.parse(String(init?.body)).sentences.map((s: { i: number }) => s.i))
+    return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+  } })
+  try {
+    scheduler.ensureEpisode({ episodeId: 'seek', title: '', sentences })
+    await vi.waitFor(() => expect(batches).toHaveLength(3))
+    expect(batches.flat().length).toBeGreaterThan(11)
+    scheduler.updatePlaybackPosition('seek', 10)
+    expect(batches).toHaveLength(3)
+    scheduler.updatePlaybackPosition('seek', 350)
+    expect(batches[3][0]).toBe(70)
+  } finally { scheduler.destroy() }
+})
+
+it('does not deserialize the full stored audio episode when each translated line arrives', async () => {
+  const spy = vi.spyOn(db.customEpisodes, 'get')
+  await saveSentenceTranslations('episode', [{ sentenceId: 0, en: 'Hello.', translation: '你好。', provider: 'test', model: 'test', promptVersion: 'test' }])
+  expect(spy).not.toHaveBeenCalled()
+})
