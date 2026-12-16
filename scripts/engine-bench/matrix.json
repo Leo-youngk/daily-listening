@@ -1,0 +1,341 @@
+[
+ {
+  "category": "Lex Fridman",
+  "label": "Lex #499 Gary Gallagher",
+  "duration": 13578,
+  "body": {
+   "kind": "youtube",
+   "videoId": "XyXBwO5jYpw"
+  },
+  "note": ""
+ },
+ {
+  "category": "Lex Fridman",
+  "label": "Lex #498 Roman Empire",
+  "duration": 13907,
+  "body": {
+   "kind": "youtube",
+   "videoId": "pv1TUJSEM2k"
+  },
+  "note": ""
+ },
+ {
+  "category": "Lex Fridman",
+  "label": "Lex #501 DHH",
+  "duration": 18951,
+  "body": {
+   "kind": "youtube",
+   "videoId": "NYFGCESmikA"
+  },
+  "note": ""
+ },
+ {
+  "category": "Lex Fridman",
+  "label": "Lex #487 Ancient Civilizations",
+  "duration": 7513,
+  "body": {
+   "kind": "youtube",
+   "videoId": "_bBRVNkAfkQ"
+  },
+  "note": ""
+ },
+ {
+  "category": "长访谈 / 自动字幕",
+  "label": "Huberman · Daniel Lieberman",
+  "duration": 8831,
+  "body": {
+   "kind": "youtube",
+   "videoId": "FKK-gwyFvz8"
+  },
+  "note": ""
+ },
+ {
+  "category": "长访谈 / 自动字幕",
+  "label": "Huberman · Healthy Gamer",
+  "duration": 11324,
+  "body": {
+   "kind": "youtube",
+   "videoId": "9G2MRFs4vac"
+  },
+  "note": ""
+ },
+ {
+  "category": "长访谈 / 自动字幕",
+  "label": "Huberman · Arthur Brooks",
+  "duration": 10199,
+  "body": {
+   "kind": "youtube",
+   "videoId": "Gk2ArbsrZwE"
+  },
+  "note": ""
+ },
+ {
+  "category": "长访谈 / 自动字幕",
+  "label": "DOAC · Jeremiah Johnston",
+  "duration": 8219,
+  "body": {
+   "kind": "youtube",
+   "videoId": "12IVOM1pccw"
+  },
+  "note": ""
+ },
+ {
+  "category": "长访谈 / 自动字幕",
+  "label": "DOAC · Michael Cembalest",
+  "duration": 7098,
+  "body": {
+   "kind": "youtube",
+   "videoId": "H09zz0PMOIQ"
+  },
+  "note": ""
+ },
+ {
+  "category": "长访谈 / 自动字幕",
+  "label": "DOAC · Andrew Huberman",
+  "duration": 8208,
+  "body": {
+   "kind": "youtube",
+   "videoId": "MGxcosNuC8k"
+  },
+  "note": ""
+ },
+ {
+  "category": "人工字幕",
+  "label": "TED · Tim Urban procrastinator",
+  "duration": 844,
+  "body": {
+   "kind": "youtube",
+   "videoId": "arj7oStGLkU"
+  },
+  "note": "replaces PY9DcIMGxMs (already used by fault tests)"
+ },
+ {
+  "category": "人工字幕",
+  "label": "TED · Shawn Achor happy secret",
+  "duration": 741,
+  "body": {
+   "kind": "youtube",
+   "videoId": "fLJsdqxnZb0"
+  },
+  "note": "replaces -moW9jvvMr4 (already used by fault tests)"
+ },
+ {
+  "category": "人工字幕",
+  "label": "BBC 6 Minute English · stress",
+  "duration": 375,
+  "body": {
+   "kind": "youtube",
+   "videoId": "QdE63sYqwd8"
+  },
+  "note": "replaces _5siHrpPnmw (already used by fault tests)"
+ },
+ {
+  "category": "人工字幕",
+  "label": "BBC 6 Minute English · speaking",
+  "duration": 408,
+  "body": {
+   "kind": "youtube",
+   "videoId": "YAsDeXcYyTg"
+  },
+  "note": ""
+ },
+ {
+  "category": "人工字幕",
+  "label": "Short film with silent gap",
+  "duration": 240,
+  "body": {
+   "kind": "youtube",
+   "videoId": "tkkFeFcmTjU"
+  },
+  "note": ""
+ },
+ {
+  "category": "仅自动字幕",
+  "label": "Shorts · pronunciation",
+  "duration": 61,
+  "body": {
+   "kind": "youtube",
+   "videoId": "pLPyP91KfCE"
+  },
+  "note": ""
+ },
+ {
+  "category": "官方 / RSS 文稿",
+  "label": "Podnews Daily - podcast industry and podcasting news · Podcast Review select the 10 Best Podcas",
+  "duration": 307,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://op3.dev/e,pg=9b024349-ccf0-5f69-a609-6b82873eab3c/podnews.net/audio/podnews261215.mp3",
+   "feedUrl": "https://podnews.net/rss",
+   "title": "Podcast Review select the 10 Best Podcasts of 2026",
+   "durationSec": 307,
+   "transcriptUrl": "https://podnews.net/audio/podnews261215.mp3.vtt"
+  },
+  "note": "VTT"
+ },
+ {
+  "category": "官方 / RSS 文稿",
+  "label": "Podnews Daily - podcast industry and podcasting news · Ad growth to slow in 2027, says new WARC",
+  "duration": 299,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://op3.dev/e,pg=9b024349-ccf0-5f69-a609-6b82873eab3c/podnews.net/audio/podnews261214.mp3",
+   "feedUrl": "https://podnews.net/rss",
+   "title": "Ad growth to slow in 2027, says new WARC forecast",
+   "durationSec": 299,
+   "transcriptUrl": "https://podnews.net/audio/podnews261214.mp3.vtt"
+  },
+  "note": "VTT"
+ },
+ {
+  "category": "官方 / RSS 文稿",
+  "label": "Podcasting 2.0 · Episode 280: \"Cridle Tickle\"",
+  "duration": 5494,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://op3.dev/e/files.curry.com/PC20-280-2026-12-11-Final.mp3",
+   "feedUrl": "https://feeds.podcastindex.org/pc20.xml",
+   "title": "Episode 280: \"Cridle Tickle\"",
+   "durationSec": 5494,
+   "transcriptUrl": "https://files.curry.com/PC20-280-Captions.srt"
+  },
+  "note": "SRT"
+ },
+ {
+  "category": "官方 / RSS 文稿",
+  "label": "Podcasting 2.0 · Episode 279: \"Going Modal!\"",
+  "duration": 5718,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://op3.dev/e/files.curry.com/PC20-279-2026-12-04-Final.mp3",
+   "feedUrl": "https://feeds.podcastindex.org/pc20.xml",
+   "title": "Episode 279: \"Going Modal!\"",
+   "durationSec": 5718,
+   "transcriptUrl": "https://files.curry.com/PC20-279-Captions.srt"
+  },
+  "note": "SRT"
+ },
+ {
+  "category": "官方 / RSS 文稿",
+  "label": "Podcasting 2.0 · Episode 278: \"1 Billion Tokens!\"",
+  "duration": 6293,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://op3.dev/e/mp3s.nashownotes.com/PC20-278-2026-11-13-Final.mp3",
+   "feedUrl": "https://feeds.podcastindex.org/pc20.xml",
+   "title": "Episode 278: \"1 Billion Tokens!\"",
+   "durationSec": 6293,
+   "transcriptUrl": "https://mp3s.nashownotes.com/PC20-278-Captions.srt"
+  },
+  "note": "SRT"
+ },
+ {
+  "category": "无字幕 / ASR",
+  "label": "The Daily · A New, Fragile Coalition Takes Power in ",
+  "duration": 1918,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://dts.podtrac.com/redirect.mp3/pdst.fm/e/pfx.vpixl.com/6qj4J/pscrb.fm/rss/p/tracking.swap.fm/track/4jdbJYYRKqK96EGqOzQb/nyt.simplecastaudio.com/03d8b493-87fc-4bd1-931f-8a8e9b945d8a/episodes/13e4ad9d-997c-4b8b-b156-ca6d3e038288/audio/128/default.mp3?aid=rss_feed&awCollectionId=03d8b493-87fc-4bd1-931f-8a8e9b945d8a&awEpisodeId=13e4ad9d-997c-4b8b-b156-ca6d3e038288&feed=54nAGcIl",
+   "feedUrl": "https://feeds.simplecast.com/54nAGcIl",
+   "title": "A New, Fragile Coalition Takes Power in Israel",
+   "durationSec": 1918
+  },
+  "note": "MP3 via 6 redirects"
+ },
+ {
+  "category": "无字幕 / ASR",
+  "label": "Freakonomics Radio · Is Screen Time as Poisonous as We Think?",
+  "duration": 2450,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://mgln.ai/e/2/pdst.fm/e/dts.podtrac.com/redirect.mp3/stitcher.simplecastaudio.com/2be48404-a43c-4fa8-a32c-760a3216272e/episodes/d1079f65-c26e-4f78-a178-a369b5e9787b/audio/128/default.mp3?aid=rss_feed&awCollectionId=2be48404-a43c-4fa8-a32c-760a3216272e&awEpisodeId=d1079f65-c26e-4f78-a178-a369b5e9787b&feed=Y8lFbOT4",
+   "feedUrl": "https://feeds.simplecast.com/Y8lFbOT4",
+   "title": "Is Screen Time as Poisonous as We Think? (Update)",
+   "durationSec": 2450
+  },
+  "note": ""
+ },
+ {
+  "category": "无字幕 / ASR",
+  "label": "Hidden Brain · Learning to Let Things Go",
+  "duration": 2963,
+  "body": {
+   "kind": "podcast",
+   "audioUrl": "https://mgln.ai/e/2/dts.podtrac.com/redirect.mp3/stitcher.simplecastaudio.com/df179a36-a022-41e3-bf7c-b7a4efc6f51e/episodes/a2751623-9296-4245-8184-e7369a42f8f3/audio/128/default.mp3?aid=rss_feed&awCollectionId=df179a36-a022-41e3-bf7c-b7a4efc6f51e&awEpisodeId=a2751623-9296-4245-8184-e7369a42f8f3&feed=kwWc0lhf",
+   "feedUrl": "https://feeds.npr.org/510308/podcast.xml",
+   "title": "Learning to Let Things Go",
+   "durationSec": 2963
+  },
+  "note": ""
+ },
+ {
+  "category": "异常",
+  "label": "Invalid / unavailable video",
+  "duration": 0,
+  "body": {
+   "kind": "youtube",
+   "videoId": "aaaaaaaaaaa"
+  },
+  "note": "expect unavailable"
+ },
+ {
+  "category": "异常",
+  "label": "No captions (10.5 h gameplay)",
+  "duration": 37748,
+  "body": {
+   "kind": "youtube",
+   "videoId": "Dy3VtjcHdCs"
+  },
+  "note": "expect no_captions"
+ },
+ {
+  "category": "异常",
+  "label": "Chinese video without captions",
+  "duration": 362,
+  "body": {
+   "kind": "youtube",
+   "videoId": "u-aWZCBPEFo"
+  },
+  "note": "expect no_captions"
+ },
+ {
+  "category": "异常",
+  "label": "Music only ([Music] cues)",
+  "duration": 3880,
+  "body": {
+   "kind": "youtube",
+   "videoId": "C5dOIYD7TeU"
+  },
+  "note": "expect complete, near-zero speech"
+ },
+ {
+  "category": "重复导入",
+  "label": "Lex #506 (already processed)",
+  "duration": 13202,
+  "body": {
+   "kind": "youtube",
+   "videoId": "69lmLakvDdE"
+  },
+  "note": "expect cached"
+ },
+ {
+  "category": "重复导入",
+  "label": "Lex #504 (already processed)",
+  "duration": 10429,
+  "body": {
+   "kind": "youtube",
+   "videoId": "2hJkprFnzhY"
+  },
+  "note": "expect cached"
+ },
+ {
+  "category": "重复导入",
+  "label": "TED stress (already processed)",
+  "duration": 869,
+  "body": {
+   "kind": "youtube",
+   "videoId": "RcGyVTAoXEU"
+  },
+  "note": "expect cached"
+ }
+]
