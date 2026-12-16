@@ -282,10 +282,17 @@ describe('TranslationScheduler priority, seeking, dynamic buffer, and lifecycle'
       isFirstBatch: true,
     }
 
-    // Start at t=0 -> P0 picks first 4 sentences
+    // Start at t=0 -> P0 gives the visible line first with nearby context.
     const first = selectNextTranslationBatch({ ...base, currentTime: 0 })
     expect(first?.priority).toBe('P0')
     expect(first?.sentences.map(s => s.i)).toEqual([0, 1, 2, 3])
+    expect(first?.contextAfter.map(c => c.i)).toEqual([4, 5])
+
+    const longCue = selectNextTranslationBatch({
+      ...base, currentTime: 0, sentences: sentences.map(s => s.i === 0 ? { ...s, en: 'A detailed paragraph. '.repeat(30) } : s),
+    })
+    expect(longCue?.sentences.map(s => s.i)).toEqual([0])
+    expect(longCue?.contextAfter.map(c => c.i)).toEqual([1, 2])
 
     // Jump to t=151s (inside sentence 30 [150, 155]) -> P0 immediately picks [30, 31, 32] instead of continuing sequentially from 4!
     const afterJump = selectNextTranslationBatch({ ...base, currentTime: 151, isFirstBatch: false })
@@ -332,7 +339,7 @@ describe('TranslationScheduler priority, seeking, dynamic buffer, and lifecycle'
       expect(scheduler.getSnapshot(slug)?.status).toBe('completed')
     }, { timeout: 3000 })
 
-    // First batch started at sentence 0 with small P0 size (4 sentences)
+    // First visible sentence starts the small primary batch before prefetch.
     expect(requestedBatches[0]).toEqual([0, 1, 2, 3])
     const allRequestedIds = requestedBatches.flat()
     // No sentence was requested twice

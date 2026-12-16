@@ -5,7 +5,7 @@ import { buildYoutubeEpisode, fetchYoutubeEpisode } from '../functions/_lib/yout
 import { onRequestGet } from '../functions/api/youtube/import'
 import { db } from '../src/lib/db'
 import { deleteCustomEpisode, importYoutubeEpisode, refreshYoutubeEpisodeCaptions } from '../src/lib/podcasts'
-import { TranslationScheduler, selectNextTranslationBatch } from '../src/lib/translation-scheduler'
+import { TranslationScheduler, selectNextTranslationBatch, translationScheduler } from '../src/lib/translation-scheduler'
 import { computeSourceRevision, resetTranslationStoreForTests, saveSentenceTranslations } from '../src/lib/translation-store'
 
 const videoId = 'arj7oStGLkU'
@@ -94,18 +94,24 @@ it('translates the exact active cue at a shared boundary and detects edits outsi
 
 it('preempts one stale lane on a distant seek, without restarting work at every normal transition', async () => {
   const batches: number[][] = []
+  const starts: number[] = []
   const scheduler = new TranslationScheduler({ persistTasks: false, fetchImpl: async (_url, init) => {
+    starts.push(Date.now())
     batches.push(JSON.parse(String(init?.body)).sentences.map((s: { i: number }) => s.i))
     return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
   } })
   try {
     scheduler.ensureEpisode({ episodeId: 'seek', title: '', sentences })
-    await vi.waitFor(() => expect(batches).toHaveLength(3))
+    await vi.waitFor(() => expect(batches).toHaveLength(1))
+    expect(batches[0]).toEqual([0, 1, 2, 3])
+    await vi.waitFor(() => expect(batches).toHaveLength(3), { timeout: 2_000 })
+    expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(350)
+    expect(starts[2] - starts[0]).toBeGreaterThanOrEqual(1000)
     expect(batches.flat().length).toBeGreaterThan(11)
     scheduler.updatePlaybackPosition('seek', 10)
     expect(batches).toHaveLength(3)
     scheduler.updatePlaybackPosition('seek', 350)
-    expect(batches[3][0]).toBe(70)
+    await vi.waitFor(() => expect(batches[3]?.[0]).toBe(70), { timeout: 2_000 })
   } finally { scheduler.destroy() }
 })
 
@@ -113,4 +119,22 @@ it('does not deserialize the full stored audio episode when each translated line
   const spy = vi.spyOn(db.customEpisodes, 'get')
   await saveSentenceTranslations('episode', [{ sentenceId: 0, en: 'Hello.', translation: '你好。', provider: 'test', model: 'test', promptVersion: 'test' }])
   expect(spy).not.toHaveBeenCalled()
+})
+
+it('starts translation at the saved listening position when new subtitles are committed', async () => {
+  const slug = 'yt_' + videoId
+  vi.stubGlobal('window', { dispatchEvent: vi.fn() })
+  vi.stubGlobal('localStorage', {
+    getItem(key: string) {
+      if (key === 'dtl.progress') return JSON.stringify({ [slug]: { pos: 205, duration: 500, updatedAt: 1 } })
+      if (key === 'dtl.settings') return JSON.stringify({ rate: 1.5, hideZh: false })
+      return null
+    },
+  })
+  const ensure = vi.spyOn(translationScheduler, 'ensureEpisode').mockImplementation(() => ({} as never))
+  await importYoutubeEpisode({
+    videoId, title: 'Saved position', author: '', duration: 500,
+    cover: '', sourceUrl: '', audioUrl: '', sentences, hasCaptions: true,
+  })
+  expect(ensure).toHaveBeenCalledWith(expect.objectContaining({ episodeId: slug, currentTime: 205, playbackRate: 1.5 }))
 })

@@ -275,7 +275,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   )
 
   const sentenceAt = useCallback(
-    (time: number) => findSentence(talkRef.current?.sentences, time),
+    (time: number) => {
+      const talk = talkRef.current
+      return findSentence(talk?.sentences, time, !!(talk?.youtubeId && talk.transcriptPartial))
+    },
     [],
   )
 

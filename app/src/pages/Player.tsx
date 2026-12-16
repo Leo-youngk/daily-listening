@@ -497,7 +497,7 @@ export default function Player({ slug }: { slug: string }) {
     const idx = sentenceAt(time)
     const state = painted.current
     const position = followPosition.current
-    const canFollow = follow.current.playing && follow.current.enabled && !follow.current.blocked
+    const canFollow = idx >= 0 && follow.current.playing && follow.current.enabled && !follow.current.blocked
       && !touching.current && followingRef.current && resumeAfterSentence.current !== idx
 
     if (idx !== state.idx || (state.row !== null && !state.row.isConnected)
@@ -780,7 +780,8 @@ export default function Player({ slug }: { slug: string }) {
 
   const openText = useCallback(() => updateSettings({ playerView: 'text' }), []) // eslint-disable-line react-hooks/exhaustive-deps
   const nowIdx = sentences[position.currentIdx] ? position.currentIdx : 0
-  const nowSentence = sentences[nowIdx]
+  const outsideCaptionCoverage = !!(talk?.youtubeId && talk.transcriptPartial && sentences.length && position.currentIdx < 0)
+  const nowSentence = outsideCaptionCoverage ? undefined : sentences[nowIdx]
   const nowSentenceZh = nowSentence ? resolveSentenceZh(nowSentence, streamedTranslations) : ''
   const close = () => goBack('/programs')
   const finished = !!talk && position.finished
@@ -911,6 +912,8 @@ export default function Player({ slug }: { slug: string }) {
             hideZh={settings.hideZh}
             onOpen={openText}
           />
+        ) : outsideCaptionCoverage ? (
+          <p className="player-notice">当前播放位置暂无英文字幕</p>
         ) : talk?.isCustom ? (
           <div className="quiet-caption-action player-ai-sub-card">
             <div className="player-ai-sub-copy">

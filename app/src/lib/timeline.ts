@@ -13,8 +13,11 @@ import type { Sentence } from './types'
  * 再对仍有重叠的时间轴做一次回退——强制对齐失败、沿用原始 cue 的篇目里，
  * 下一句的 start 可能早于上一句的 end，此时不应在上一句念完前就把高亮跳走。
  */
-export function sentenceAt(sentences: Sentence[] | undefined, time: number): number {
+export function sentenceAt(sentences: Sentence[] | undefined, time: number, partial = false): number {
   if (!sentences?.length) return -1
+  // For a known incomplete transcript, never highlight the first or last row
+  // when the video is playing outside the available timed coverage.
+  if (partial && (time < sentences[0].start || time >= sentences[sentences.length - 1].end)) return -1
   let low = 0
   let high = sentences.length - 1
   let answer = 0
