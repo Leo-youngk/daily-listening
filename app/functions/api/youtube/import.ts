@@ -16,7 +16,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   }
 
   const cache = getEdgeCache(context.env)
-  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v4/${videoId}`)
+  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v5/${videoId}`)
   if (cache) {
     const hit = await cache.match(cacheKey)
     if (hit) return hit

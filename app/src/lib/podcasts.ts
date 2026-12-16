@@ -5,7 +5,7 @@
 import { db, notifyCustomEpisodes } from './db'
 import type { CustomEpisodeRecord, SubtitleTranslationRecord } from './db'
 import { organizeEpisodes } from './playlists'
-import { loadSettings } from './storage'
+import { loadProgress, loadSettings } from './storage'
 import { translationScheduler } from './translation-scheduler'
 import {
   computeSourceRevision,
@@ -232,20 +232,15 @@ export async function loadCustomEpisodeTalk(slug: string): Promise<TalkData | nu
 
 function triggerAutoTranslationIfReady(record: CustomEpisodeRecord) {
   if (!record.sentences.length) return
-  let hideZh = false
-  try {
-    hideZh = loadSettings().hideZh
-  } catch {
-    hideZh = false
-  }
-  if (hideZh) return
+  const settings = loadSettings()
+  if (settings.hideZh) return
   if (!record.sentences.some(sentence => !isValidTranslationText(sentence.zh))) return
   translationScheduler.ensureEpisode({
     episodeId: record.slug,
     title: record.title,
     sentences: record.sentences,
-    currentTime: 0,
-    playbackRate: 1,
+    currentTime: loadProgress()[record.slug]?.pos ?? 0,
+    playbackRate: settings.rate,
     hideZh: false,
     cacheable: Boolean(record.youtubeId || record.audioUrl),
     isCustom: true,

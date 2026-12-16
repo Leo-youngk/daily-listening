@@ -40,6 +40,41 @@ it('chooses the complete visible body over a truncated row list and excludes foo
   expect(result.transcriptPartial).toBeUndefined()
   expect(browser.close).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  {
+    id: 'QFNyiilF2sw', duration: 3287, time: '54:41', start: 3281,
+    playerTitle: 'If You Think You Lost the Love of Your Life, Watch This | Matthew Hussey',
+    rendered: "Always Wondering If There's Someone Better? Why Your 7 Out of 10 Can Beat a 9",
+    owner: 'Jay Shetty Podcast', missingOwner: false, subscribers: '6.31M', spoken: 'Please subscribe to the channel — fantastic conversations.',
+  },
+  {
+    id: '69lmLakvDdE', duration: 13201, time: '3:39:37', start: 13177,
+    playerTitle: 'Threat of Superintelligent AI and the Future of Human Civilization | Lex Fridman Podcast #506',
+    rendered: 'Threat of Superintelligent AI and the Future of Human Civilization | Lex Fridman Podcast #506',
+    owner: 'Lex Fridman', missingOwner: true, subscribers: '5.08M', spoken: 'Thank you for listening. I hope to see you next time.',
+  },
+])('excludes the rendered footer on $id even when search, player and page metadata disagree', async item => {
+  const footer = [item.rendered, item.owner, item.subscribers + ' subscribers']
+  const prefix = 'Search transcript\n0:00\nOpening.\n' + item.time + '\n' + item.spoken
+  // A split body and a flattened panel are independent fallbacks.
+  for (const flat of [false, true]) {
+    const text = prefix + (flat ? ' ' : '\n') + footer.join(flat ? ' ' : '\n')
+    makeBrowser(flat ? '' : text, {
+      panelText: flat ? text : '', title: item.playerTitle, duration: item.duration,
+      author: item.missingOwner ? '' : item.owner, renderedTitle: flat ? item.rendered : '',
+    })
+    const result = await withTimers(fetchBrowserYoutubeEpisode(item.id, { fetch }))
+    expect(result.sentences.at(-1)).toMatchObject({ en: item.spoken, start: item.start, end: item.duration })
+    expect(result.transcriptPartial).toBeUndefined()
+  }
+})
+it('keeps spoken channel mentions, subscribe requests and numbers that are not a terminal UI footer', async () => {
+  const spoken = 'A full interview A channel made a video. Please subscribe; we now have 6.31M subscribers.'
+  makeBrowser('Search transcript\n0:00\nHello.\n54:18\n' + spoken)
+  const result = await withTimers(fetchBrowserYoutubeEpisode('-d1dvrj_fMk', { fetch }))
+  expect(result.sentences.at(-1)?.en).toBe(spoken)
+})
 it('resamples an early partial snapshot within the same browser, then returns the complete transcript', async () => {
   const { browser, page } = makeBrowser(partial, {}, full)
   const result = await withTimers(fetchBrowserYoutubeEpisode('-d1dvrj_fMk', { fetch }))

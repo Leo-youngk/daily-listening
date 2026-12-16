@@ -38,6 +38,15 @@ describe('sentenceAt', () => {
     expect(sentenceAt(CLEAN, 999)).toBe(2)
   })
 
+  it('部分字幕的首尾之外不显示无关句子', () => {
+    const partial = [sen(0, 4, 6), sen(1, 7, 11)]
+    expect(sentenceAt(partial, 0, true)).toBe(-1)
+    expect(sentenceAt(partial, 4, true)).toBe(0)
+    expect(sentenceAt(partial, 10, true)).toBe(1)
+    expect(sentenceAt(partial, 11, true)).toBe(-1)
+    expect(sentenceAt(partial, 3600, true)).toBe(-1)
+  })
+
   it('时间轴重叠超过 0.3s 时不提前跳走，仍高亮上一句', () => {
     // 第 0 句念到 5.0，第 1 句 cue 却从 2.0 开始，重叠 3s
     const overlap = [sen(0, 0, 5), sen(1, 2, 8)]

@@ -81,6 +81,7 @@ interface ActiveBatch {
   controller: AbortController
   urgent: boolean
   startedAt: number
+  headStartUntil: number
 }
 
 interface EpisodeTask {
@@ -121,6 +122,14 @@ const CIRCUIT_BREAKER_THRESHOLD = 4
 const CIRCUIT_BREAKER_COOLDOWN_MS = 12_000
 const SSE_IDLE_TIMEOUT_MS = 22_000
 const REQUEST_TIMEOUT_MS = 50_000
+// Let the currently visible cold line reach the provider ahead of prefetch.
+// Do not wait for the model to finish before buffering the following cues.
+const FIRST_LINE_HEAD_START_MS = 350
+// Ling Studio's public API supports two request starts per second. Keep
+// per-client bursts within that budget, even if an edge-cache hit is instant.
+const TRANSLATION_START_WINDOW_MS = 1000
+const MAX_STARTS_PER_WINDOW = 2
+const FIRST_LINE_CHAR_BUDGET = 400
 
 const PRIORITY_RANK: Record<TranslationPriority, number> = {
   P0: 0,
@@ -208,7 +217,7 @@ export function selectNextTranslationBatch(params: {
     // Timed publisher paragraphs can be much longer than caption cues.
     // Bound output per request so the first paragraph does not queue behind
     // a full article or exhaust the provider's response token budget.
-    const budget = priority === 'P0' ? 850 : 4000
+    const budget = priority === 'P0' ? (params.isFirstBatch ? FIRST_LINE_CHAR_BUDGET : 850) : 4000
     let chars = 0
     picked = picked.filter((s, idx) => {
       chars += s.en.length
@@ -225,7 +234,8 @@ export function selectNextTranslationBatch(params: {
     return { priority, sentences: picked, contextBefore, contextAfter }
   }
 
-  // P0: active sentence itself is missing Chinese -> ultra-small batch (1-3 or 3-5 on first batch) for lowest TTFS
+  // Preserve a short contextual opening batch. An unusually long timed
+  // publisher paragraph gets its own request (plus short neighboring context).
   const activeSentence = sentences[anchor]
   if (activeSentence && isEligible(activeSentence)) {
     const size = params.isFirstBatch ? 4 : 3
@@ -311,6 +321,8 @@ export class TranslationScheduler {
   private activeEpisodeId: string | null = null
   private nextBatchId = 1
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private retryTimerAt = 0
+  private readonly recentStarts: { at: number }[] = []
   private consecutiveProviderFailures = 0
   private circuitOpenUntil = 0
   private rateLimitedUntil = 0
@@ -699,12 +711,14 @@ export class TranslationScheduler {
   }
 
   private schedulePumpAt(targetMs: number) {
-    const delay = Math.max(50, targetMs - Date.now())
+    if (this.retryTimer !== null && this.retryTimerAt <= targetMs) return
     if (this.retryTimer !== null) clearTimeout(this.retryTimer)
+    this.retryTimerAt = targetMs
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null
+      this.retryTimerAt = 0
       this.pump()
-    }, delay)
+    }, Math.max(10, targetMs - Date.now()))
   }
 
   private activeCounts(): { normal: number; urgent: number } {
@@ -726,6 +740,17 @@ export class TranslationScheduler {
     }
     if (this.rateLimitedUntil > now) {
       this.schedulePumpAt(this.rateLimitedUntil)
+      return
+    }
+
+    const activeTask = this.activeEpisodeId ? this.tasks.get(this.activeEpisodeId) : undefined
+    const currentId = activeTask?.sentences[sentenceAt(activeTask.sentences, activeTask.currentTime)]?.i
+    const opening = [...this.activeBatches.values()].find(batch =>
+      batch.episodeId === this.activeEpisodeId && batch.headStartUntil > now &&
+        currentId !== undefined && batch.sentenceIds.includes(currentId),
+    )
+    if (opening) {
+      this.schedulePumpAt(opening.headStartUntil)
       return
     }
 
@@ -781,7 +806,26 @@ export class TranslationScheduler {
         const useUrgentLane = isUrgent && (hasUrgentSlot && (!hasNormalSlot || counts.urgent === 0))
         if (!useUrgentLane && !hasNormalSlot) break
 
-        this.dispatchBatch(task, selection, useUrgentLane)
+        const startMs = Date.now()
+        this.recentStarts.sort((a, b) => a.at - b.at)
+        while (this.recentStarts.length && this.recentStarts[0].at <= startMs - TRANSLATION_START_WINDOW_MS) this.recentStarts.shift()
+        if (this.recentStarts.length >= MAX_STARTS_PER_WINDOW) {
+          this.schedulePumpAt(this.recentStarts[0].at + TRANSLATION_START_WINDOW_MS)
+          return
+        }
+        const stamp = { at: startMs }
+        this.recentStarts.push(stamp)
+        const firstLine = isActive && selection.priority === 'P0' && task.metrics.requestsSent === 0
+        const batch = this.dispatchBatch(task, selection, useUrgentLane, firstLine ? startMs + FIRST_LINE_HEAD_START_MS : 0)
+        // Dispatch synchronously notifies listeners and serializes the body
+        // before calling fetch. Count the budget from the transport start,
+        // not from reservation time, so slow devices get the full head start.
+        stamp.at = Date.now()
+        if (firstLine) {
+          batch.headStartUntil = stamp.at + FIRST_LINE_HEAD_START_MS
+          this.schedulePumpAt(batch.headStartUntil)
+          return
+        }
       }
     }
 
@@ -790,7 +834,7 @@ export class TranslationScheduler {
     }
   }
 
-  private dispatchBatch(task: EpisodeTask, selection: BatchSelection, urgent: boolean): void {
+  private dispatchBatch(task: EpisodeTask, selection: BatchSelection, urgent: boolean, headStartUntil: number): ActiveBatch {
     const batchId = this.nextBatchId++
     const controller = new AbortController()
     const sentenceIds = selection.sentences.map(s => s.i)
@@ -808,11 +852,13 @@ export class TranslationScheduler {
       controller,
       urgent,
       startedAt,
+      headStartUntil,
     }
     this.activeBatches.set(batchId, batch)
     this.notify(task)
 
     void this.runBatch(task, batch, selection)
+    return batch
   }
 
   private async runBatch(task: EpisodeTask, batch: ActiveBatch, selection: BatchSelection): Promise<void> {

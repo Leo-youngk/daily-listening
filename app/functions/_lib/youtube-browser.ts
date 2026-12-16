@@ -8,6 +8,7 @@ interface TranscriptSnapshot {
   author: string
   duration: number
   body: string
+  renderedTitle?: string
   panelText?: string
   rows?: Array<[string, string]>
   isEnglish?: boolean
@@ -33,13 +34,44 @@ function captureTranscript(): string {
   const panelText = panel?.innerText
   return JSON.stringify({
     title: player?.videoDetails?.title || document.title.replace(/ - YouTube$/, ''),
-    author: player?.videoDetails?.author || '',
+    renderedTitle: document.querySelector<HTMLElement>('ytd-watch-metadata h1, #info-contents h1')?.innerText.trim()
+      || document.title.replace(/ - YouTube$/, ''),
+    author: player?.videoDetails?.author || document.querySelector<HTMLElement>('ytd-watch-metadata #owner #channel-name')?.innerText.trim() || '',
     duration: Number(player?.videoDetails?.lengthSeconds) || (document.querySelector('video')?.duration || 0), isEnglish,
     rows, panelText,
     // Retain the previous visible, populated transcript as a fallback. A
     // virtualized row list doesn't necessarily contain everything the page exposes.
     body: bodyMarker >= 0 ? bodyText.slice(bodyMarker) : '',
   } satisfies TranscriptSnapshot)
+}
+
+/** Text fallbacks can run past the panel into the watch-page heading.
+ * Restrict cleanup to a terminal UI signature, never a title quoted in speech. */
+function trimWatchFooter(last: YoutubeSentence, raw: string, data: TranscriptSnapshot) {
+  const count = /\s+[\d,.]+\s?[KMB]?\s+subscribers?$/i.exec(last.en)
+  const end = count ? last.en.slice(0, count.index) : last.en
+  const titles = [data.title, data.renderedTitle]
+  // On A/B-tested videos the heading differs from the player title. If it
+  // wasn't mounted yet, the visible title / owner / count rows still identify it.
+  if (count && data.author) {
+    const lines = raw.slice(-4096).split('\n').map(s => s.trim()).filter(Boolean)
+    const i = lines.lastIndexOf(count[0].trim())
+    if (i >= 2 && lines[i - 1] === data.author && !/^\d+(:\d\d)+$/.test(lines[i - 2])) titles.push(lines[i - 2])
+  }
+  for (const title of titles) {
+    if (!title) continue
+    const heading = title.replace(/\s+/g, ' ').trim()
+    const at = (' ' + end).lastIndexOf(' ' + heading + ' ')
+    // A timed row consisting entirely of the title may itself be spoken.
+    if (at <= 0) continue
+    const owner = end.slice(at + heading.length + 1)
+    if (data.author && owner !== data.author) continue
+    if (!data.author && (!count || !owner || owner.length > 100)) continue
+    if (count || raw.includes('\n' + title + '\n' + owner)) {
+      last.en = last.en.slice(0, at).trimEnd()
+      return
+    }
+  }
 }
 
 function bestSnapshot(
@@ -53,13 +85,9 @@ function bestSnapshot(
   const candidates = [
     parseYoutubeTranscriptRows(data.rows ?? [], duration),
     ...[panel, data.body].filter(Boolean).map(body => {
-      const marker = body.indexOf('Search transcript')
-      const footer = data.author ? body.indexOf(`${data.title}\n${data.author}`, marker) : -1
-      const sentences = parseYoutubeTranscriptDom(footer >= 0 ? body.slice(0, footer) : body, duration)
-      // Some YouTube layouts flatten the metadata into spaces.
+      const sentences = parseYoutubeTranscriptDom(body, duration)
       const last = sentences.at(-1)
-      const suffix = data.author ? `${data.title} ${data.author}` : ''
-      if (last && suffix && last.en.includes(suffix)) last.en = last.en.slice(0, last.en.indexOf(suffix)).trim()
+      if (last) trimWatchFooter(last, body, data)
       return sentences.filter(s => s.en && (!duration || s.start < duration))
     }),
   ].filter(sentences => sentences.length).map(sentences => {
