@@ -5,7 +5,7 @@
 import type { CfPagesContext } from '../../_lib/cf-ai'
 import { getEdgeCache, jsonResp, overEdgeRateLimit } from '../../_lib/cf-ai'
 import { fetchBrowserYoutubeEpisode } from '../../_lib/youtube-browser'
-import { extractYoutubeVideoId, fetchYoutubeEpisode } from '../../_lib/youtube'
+import { extractYoutubeVideoId, fetchYoutubeEpisode, preferYoutubeCaptions, withYoutubeCaptionCoverage } from '../../_lib/youtube'
 
 export const onRequestGet = async (context: CfPagesContext): Promise<Response> => {
   const reqUrl = new URL(context.request.url)
@@ -15,8 +15,9 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
     return jsonResp({ error: '请输入有效的 YouTube 视频链接（支持 youtube.com/watch、youtu.be、shorts）' }, 400)
   }
 
+  const repair = reqUrl.searchParams.get('repair') === '1'
   const cache = getEdgeCache(context.env)
-  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v5/${videoId}`)
+  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v6/${videoId}`)
   if (cache) {
     const hit = await cache.match(cacheKey)
     if (hit) return hit
@@ -36,18 +37,21 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   }
 
   try {
-    let payload = await fetchYoutubeEpisode(videoId, context.request.signal)
-    if (!payload.hasCaptions && context.env.BROWSER && !context.request.signal.aborted && payload.captionIssue !== 'no_english') {
+    let payload = await fetchYoutubeEpisode(videoId, context.request.signal, repair)
+    if ((!payload.hasCaptions || (repair && payload.transcriptPartial)) && context.env.BROWSER && !context.request.signal.aborted && payload.captionIssue !== 'no_english') {
       try {
         const browserPayload = await fetchBrowserYoutubeEpisode(videoId, context.env.BROWSER, payload.duration)
-        payload = { ...browserPayload, author: browserPayload.author || payload.author, duration: browserPayload.duration || payload.duration }
+        const candidate = withYoutubeCaptionCoverage({
+          ...browserPayload, author: browserPayload.author || payload.author, duration: browserPayload.duration || payload.duration,
+        }, true)
+        payload = preferYoutubeCaptions(payload, candidate)
       } catch (error) {
         const message = error instanceof Error ? error.message : ''
-        payload.captionIssue = message.includes('繁忙') ? 'busy' : message.includes('未完整加载') ? 'partial'
+        if (!payload.hasCaptions) payload.captionIssue = message.includes('繁忙') ? 'busy' : message.includes('未完整加载') ? 'partial'
           : message.includes('未找到英文') ? 'no_english' : 'unavailable'
       }
     }
-    const cacheable = payload.hasCaptions && !payload.transcriptPartial
+    const cacheable = payload.captionCoverage?.state === 'complete' && !payload.transcriptPartial
     const resp = jsonResp(payload, 200, cacheable ? 1800 : 0)
     if (cache && cacheable) context.waitUntil(cache.put(cacheKey, resp.clone()))
     return resp

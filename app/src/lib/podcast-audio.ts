@@ -21,4 +21,6 @@ export interface RemoteAsrCursor {
   timeOffset: number
   sourceSize?: number
   etag?: string
+  /** Last healthy request duration; reuse smaller chunks after a model timeout. */
+  targetSeconds?: number
 }

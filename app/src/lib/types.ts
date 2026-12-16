@@ -51,6 +51,7 @@ export interface ManifestItem {
   hasTranscript?: boolean
   transcriptPartial?: boolean
   asrCoveredSec?: number
+  asrEnabled?: boolean
   canCheckPublishedTranscript?: boolean
   /** ASR 未返回真实时间戳时标记为未对齐字幕，绝不伪造 4 秒时间轴 */
   timestampsUnaligned?: boolean

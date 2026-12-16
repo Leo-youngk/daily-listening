@@ -1,4 +1,5 @@
 /** Public YouTube metadata and subtitles. A playable iframe is not evidence of a transcript. */
+import { assessCaptionCoverage, compareCaptionCoverage, type CaptionCoverage } from './caption-coverage'
 import { alignCaptionTranslations as alignZhToEn } from './caption-alignment'
 import { fetchPublisherTranscript, transcriptUrlFromDescription } from './publisher-transcript'
 import { parseSrtOrVtt } from './transcript-parser'
@@ -24,6 +25,7 @@ export interface YoutubeImportPayload {
   hasCaptions: boolean
   /** True when only part of the timed transcript was available. Do not cache as complete. */
   transcriptPartial?: boolean
+  captionCoverage?: CaptionCoverage
   captionSource?: 'track' | 'panel' | 'publisher'
   captionIssue?: 'no_english' | 'unavailable' | 'busy' | 'partial'
 }
@@ -194,6 +196,7 @@ interface CaptionTrack {
 export interface PlayerResponseShape {
   videoDetails?: {
     title?: string
+    videoId?: string
     author?: string
     lengthSeconds?: string
     shortDescription?: string
@@ -285,40 +288,59 @@ async function fetchWatchPageCaptions(videoId: string, signal: AbortSignal): Pro
   return null
 }
 
-export async function fetchYoutubeEpisode(videoId: string, clientSignal?: AbortSignal): Promise<YoutubeImportPayload> {
+export function withYoutubeCaptionCoverage(payload: YoutubeImportPayload, preservePartial = false): YoutubeImportPayload {
+  if (!payload.sentences.length) return payload
+  const captionCoverage = assessCaptionCoverage(payload.sentences, payload.duration)
+  if (preservePartial && payload.transcriptPartial && captionCoverage.state === 'complete') captionCoverage.state = 'partial'
+  return {
+    ...payload,
+    captionCoverage,
+    transcriptPartial: captionCoverage.state === 'complete' ? undefined : true,
+    captionIssue: captionCoverage.state === 'complete' ? undefined : 'partial',
+  }
+}
+
+export function preferYoutubeCaptions(current: YoutubeImportPayload, candidate: YoutubeImportPayload) {
+  if (!candidate.sentences.length) return current
+  if (!current.sentences.length) return candidate
+  const a = current.captionCoverage ?? assessCaptionCoverage(current.sentences, current.duration)
+  const b = candidate.captionCoverage ?? assessCaptionCoverage(candidate.sentences, candidate.duration)
+  if (a.state === 'complete' && b.state === 'complete' && current.captionSource !== candidate.captionSource) {
+    const fidelity = { track: 3, panel: 2, publisher: 1 }
+    return fidelity[candidate.captionSource ?? 'publisher'] > fidelity[current.captionSource ?? 'publisher'] ? candidate : current
+  }
+  return compareCaptionCoverage(b, a) > 0 ? candidate : current
+}
+
+export async function fetchYoutubeEpisode(videoId: string, clientSignal?: AbortSignal, repair = false): Promise<YoutubeImportPayload> {
   const sourceUrl = `https://www.youtube.com/watch?v=${videoId}`
   const stop = new AbortController()
   const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(12_000), ...(clientSignal ? [clientSignal] : [])])
   const metadataSignal = AbortSignal.any([signal, AbortSignal.timeout(9_000)])
+  type Oembed = { title?: string; author_name?: string; thumbnail_url?: string }
+  let extra: Oembed | null = null
   const metadata = fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(sourceUrl)}&format=json`, {
     signal: metadataSignal,
-  }).then(r => r.ok ? r.json() as Promise<{ title?: string; author_name?: string; thumbnail_url?: string }> : null)
-    .catch(() => null)
-  // Race *usable* tracks, not metadata. A fast response without English must not mask
-  // another source, and a slow oEmbed response must not block an already usable episode.
+  }).then(r => r.ok ? r.json() as Promise<Oembed> : null)
+    .then(info => { extra = info; return info }).catch(() => null)
   const players: PlayerResponseShape[] = []
   const byTrack = new Map<string, Promise<YoutubeImportPayload>>()
-  const attempt = async (source: Promise<PlayerResponseShape | null>) => {
-    const player = await source
+  const usablePlayer = (source: Promise<PlayerResponseShape | null>) => source.then(player => {
+    if (player?.videoDetails?.videoId && player.videoDetails.videoId !== videoId) return null
     if (player) players.push(player)
+    return player
+  })
+  const sources = [fetchInnerTubePlayer(videoId, metadataSignal), fetchWatchPageCaptions(videoId, metadataSignal)].map(usablePlayer)
+  const direct = sources.map(async source => {
+    const player = await source
     const urls = englishTracks(player).slice(0, 3).map(t => t.baseUrl)
-    if (!urls.length) throw new Error('No English track')
+    if (!urls.length) return null
     const key = JSON.stringify(urls)
-    if (!byTrack.has(key)) byTrack.set(key, buildYoutubeEpisode(videoId, player, null, signal))
-    const result = await byTrack.get(key)!
-    if (!result.hasCaptions) throw new Error('Empty English track')
-    if (!player?.videoDetails?.title) {
-      const extra = await metadata
-      if (extra?.title) result.title = extra.title
-      if (extra?.author_name) result.author = extra.author_name
-    }
-    return result
-  }
-  const sources = [fetchInnerTubePlayer(videoId, metadataSignal), fetchWatchPageCaptions(videoId, metadataSignal)]
-  const direct = Promise.any(sources.map(attempt))
-  // When a publisher offers its own timed English transcript, don't make a
-  // 3-hour interview wait on browser rendering. Prefer the fine-grained native
-  // timing when already available. The issuer and each timestamp are checked.
+    if (!byTrack.has(key)) byTrack.set(key, buildYoutubeEpisode(videoId, player, extra, signal, !repair))
+    return byTrack.get(key)!
+  })
+  // The currently supported publisher exposes exact-video timestamps. Do not chase
+  // arbitrary description links or reuse these timestamps for an RSS enclosure.
   const publisher = Promise.any(sources.map(async source => {
     const details = (await source)?.videoDetails
     if (!details?.shortDescription || !transcriptUrlFromDescription(details.shortDescription)
@@ -326,23 +348,43 @@ export async function fetchYoutubeEpisode(videoId: string, clientSignal?: AbortS
     return details
   })).then(async details => {
     const duration = Number(details.lengthSeconds)
-    const rows = await fetchPublisherTranscript(details.shortDescription!, videoId, duration, AbortSignal.any([
-      stop.signal, AbortSignal.timeout(10_000), ...(clientSignal ? [clientSignal] : []),
-    ]))
-    if (!rows.length) throw new Error('No timed publisher transcript')
+    const rows = await fetchPublisherTranscript(details.shortDescription!, videoId, duration, signal)
+    if (!rows.length) return null
     const info = await buildYoutubeEpisode(videoId, { videoDetails: details })
-    const result: YoutubeImportPayload = { ...info, sentences: rows, hasCaptions: true, captionSource: 'publisher' }
-    return Promise.race([direct.catch(() => result), new Promise<YoutubeImportPayload>(resolve => setTimeout(() => resolve(result), 400))])
+    return withYoutubeCaptionCoverage({ ...info, sentences: rows, hasCaptions: true, captionSource: 'publisher' })
   })
+  let best: YoutubeImportPayload | null = null
+  let finish!: () => void
+  const enough = new Promise<void>(resolve => { finish = resolve })
+  let previewTimer: ReturnType<typeof setTimeout> | undefined
+  const completed = Promise.all([...direct, publisher].map(task => task.then(candidate => {
+    if (!candidate?.hasCaptions) return
+    const duration = players.map(p => Number(p.videoDetails?.lengthSeconds || 0)).find(d => d > 0 && Number.isFinite(d)) ?? 0
+    const verified = !candidate.duration && duration ? withYoutubeCaptionCoverage({ ...candidate, duration }) : candidate
+    const current = best
+    best = current ? preferYoutubeCaptions(current, verified) : verified
+    if (best.captionCoverage?.state === 'complete') {
+      // Native captions are more granular. Give an in-flight native track a short
+      // chance, not a new request, when publisher captions arrived first.
+      if (best.captionSource !== 'publisher') finish()
+      else if (!previewTimer) previewTimer = setTimeout(finish, 400)
+    } else if (!repair && !previewTimer) {
+      // First import exposes already obtained English quickly; a follow-up may
+      // use the remaining deadline and browser fallback to replace this snapshot.
+      previewTimer = setTimeout(finish, 650)
+    }
+  }).catch(() => null)))
   try {
-    return await Promise.any([direct, publisher])
-  } catch {
+    await Promise.race([completed, enough])
+    const candidate = best as YoutubeImportPayload | null
+    if (candidate) return candidate
     clientSignal?.throwIfAborted()
     const details = players.find(p => p.videoDetails?.title)?.videoDetails
     const payload = await buildYoutubeEpisode(videoId, { videoDetails: details }, details ? null : await metadata)
     payload.captionIssue = !byTrack.size && players.some(p => captionTracks(p).length) ? 'no_english' : 'unavailable'
     return payload
   } finally {
+    if (previewTimer) clearTimeout(previewTimer)
     stop.abort()
   }
 }
@@ -352,11 +394,13 @@ export async function buildYoutubeEpisode(
   playerData: PlayerResponseShape | null,
   oembed?: { title?: string; author_name?: string; thumbnail_url?: string } | null,
   signal: AbortSignal = AbortSignal.timeout(8_000),
+  quickPreview = false,
 ): Promise<YoutubeImportPayload> {
   const sourceUrl = `https://www.youtube.com/watch?v=${videoId}`
   const title = playerData?.videoDetails?.title || oembed?.title || `YouTube Video (${videoId})`
   const author = playerData?.videoDetails?.author || oembed?.author_name || 'YouTube'
-  const duration = Number(playerData?.videoDetails?.lengthSeconds || 0) || 0
+  const reportedDuration = Number(playerData?.videoDetails?.lengthSeconds || 0)
+  const duration = Number.isFinite(reportedDuration) && reportedDuration > 0 ? reportedDuration : 0
   const cover = oembed?.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
 
   // 提取最佳无加密音频直链（优先 m4a / mp4 itag 140 兼容性最好，其次 webm）
@@ -374,6 +418,7 @@ export async function buildYoutubeEpisode(
   const zhTrack = tracks.find(t => /^(?:zh-Hans|zh-CN)$/i.test(t.languageCode ?? '') && t.baseUrl)
     ?? tracks.find(t => /^zh(?:[-_]|$)/i.test(t.languageCode ?? '') && t.baseUrl)
   let sentences: YoutubeSentence[] = []
+  let coverage: CaptionCoverage | undefined
   const candidates = englishTracks(playerData).slice(0, 3)
   for (const enTrack of candidates) {
     if (signal.aborted) break
@@ -390,24 +435,33 @@ export async function buildYoutubeEpisode(
     ]) : []
     stopZh.abort()
     if (enRaw.length) {
-      sentences = alignZhToEn(mergeCuesIntoSentences(enRaw), zhRaw.filter(cue => /\p{Script=Han}/u.test(cue.text)))
-      break
+      const usable = enRaw.filter(cue => !duration || cue.start < duration)
+        .map(cue => ({ ...cue, end: duration ? Math.min(duration, cue.end) : cue.end }))
+      const candidate = alignZhToEn(mergeCuesIntoSentences(usable), zhRaw.filter(cue => /\p{Script=Han}/u.test(cue.text)))
+      const next = assessCaptionCoverage(candidate, duration)
+      if (!coverage || compareCaptionCoverage(next, coverage) > 0) {
+        sentences = candidate
+        coverage = next
+      }
+      if (coverage.state === 'complete' || (quickPreview && sentences.length)) break
     }
   }
-
-  const finalDuration = duration || (sentences.length ? Math.round(sentences[sentences.length - 1].end) : 0)
 
   return {
     videoId,
     title,
     author,
-    duration: finalDuration,
+    duration,
     cover,
     sourceUrl,
     audioUrl,
     sentences,
     hasCaptions: sentences.length > 0,
     captionSource: sentences.length ? 'track' : undefined,
+    ...(sentences.length && coverage ? {
+      captionCoverage: coverage,
+      ...(coverage.state !== 'complete' ? { transcriptPartial: true, captionIssue: 'partial' as const } : {}),
+    } : {}),
   }
 }
 

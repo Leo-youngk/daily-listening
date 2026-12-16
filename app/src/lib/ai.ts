@@ -294,6 +294,8 @@ export interface TranscribePodcastRequest {
   transcriptUrl?: string
   officialOnly?: boolean
   resumeFromSec?: number
+  /** Do not transcribe an entire remote episode just because the player is open. */
+  targetCoveredSec?: number
   remoteCursor?: RemoteAsrCursor
   existingSentences?: Sentence[]
 }
@@ -307,6 +309,7 @@ export interface TranscribePodcastResponse {
   nextByteOffset?: number
   remoteCursor?: RemoteAsrCursor
   source?: 'official' | 'asr'
+  transcriptPartial?: boolean
 }
 
 function readBlobAsDataUrl(blob: Blob): Promise<string> {
@@ -315,6 +318,42 @@ function readBlobAsDataUrl(blob: Blob): Promise<string> {
     reader.onload = () => resolve(String(reader.result ?? ''))
     reader.onerror = () => reject(new Error('本地音频读取失败'))
     reader.readAsDataURL(blob)
+  })
+}
+
+class TranscribeRequestError extends Error {
+  readonly status: number
+  readonly code?: string
+  readonly retryAfterMs?: number
+
+  constructor(message: string, status: number, code?: string, retryAfterMs?: number) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+function retryAfterMs(value: string | null): number | undefined {
+  if (!value?.trim()) return undefined
+  const seconds = Number(value)
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now()
+  return Number.isFinite(delay) ? Math.max(0, delay) : undefined
+}
+
+async function waitToRetry(delay: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop)
+      resolve()
+    }, delay)
+    signal?.addEventListener('abort', stop, { once: true })
   })
 }
 
@@ -332,8 +371,9 @@ async function postTranscribeChunk(
       signal: chunkSignal,
     })
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string }
-      throw new Error(err.error || 'AI 字幕生成失败，请稍后重试')
+      const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string; code?: string }
+      throw new TranscribeRequestError(err.error || 'AI 字幕生成失败，请稍后重试', res.status, err.code,
+        retryAfterMs(res.headers.get('Retry-After')))
     }
     return await res.json() as TranscribePodcastResponse
   } catch (error) {
@@ -360,6 +400,7 @@ export async function transcribePodcastEpisode(
     title: req.title,
     transcriptUrl: req.transcriptUrl,
     officialOnly: true,
+    mediaDurationSec: req.duration,
     skipTranslation: true,
   }, signal)
 
@@ -443,22 +484,47 @@ export async function transcribePodcastEpisode(
     remoteCursor: cursor,
   }
 
-  // Limits by invocation, not by episode. A 25-minute MP3 normally completes
-  // in one run, and longer/failing jobs can continue from the saved checkpoint.
-  const MAX_REMOTE_CHUNKS_PER_RUN = 16
-  for (let chunkIdx = 0; chunkIdx < MAX_REMOTE_CHUNKS_PER_RUN; chunkIdx++) {
+  const horizon = Math.max(legacyCoverage, req.targetCoveredSec ?? coveredSec + 180)
+  let chunkSeconds = cursor?.targetSeconds ?? (cursor ? 60 : 30)
+  let hasHealthyChunk = Boolean(cursor)
+  while (true) {
     signal?.throwIfAborted()
-    const part = await postTranscribeChunk({
-      audioUrl: req.audioUrl,
-      transcriptUrl: chunkIdx === 0 && !cursor ? req.transcriptUrl : undefined,
-      title: req.title,
-      duration: req.duration,
-      timeOffset: cursor?.timeOffset ?? 0,
-      byteOffset: cursor?.byteOffset ?? 0,
-      sourceSize: cursor?.sourceSize,
-      audioEtag: cursor?.etag,
-      skipTranslation: true,
-    }, signal)
+    let part: TranscribePodcastResponse
+    let resized = false
+    let rateRetries = 0
+    for (;;) {
+      try {
+        part = await postTranscribeChunk({
+          audioUrl: req.audioUrl,
+          transcriptUrl: cursor ? undefined : req.transcriptUrl,
+          mediaDurationSec: req.duration,
+          title: req.title,
+          duration: req.duration,
+          timeOffset: cursor?.timeOffset ?? 0,
+          byteOffset: cursor?.byteOffset ?? 0,
+          sourceSize: cursor?.sourceSize,
+          audioEtag: cursor?.etag,
+          skipTranslation: true,
+          chunkSeconds,
+        }, signal)
+        break
+      } catch (error) {
+        if (signal?.aborted || !(error instanceof TranscribeRequestError)) throw error
+        if (!resized && chunkSeconds > 12 && error.code === 'asr_inference_timeout') {
+          // Same audio version and cursor. Shrink only the failed frame window.
+          resized = true
+          chunkSeconds = Math.max(12, Math.floor(chunkSeconds / 2))
+          continue
+        }
+        const delay = Math.max(1_000, error.retryAfterMs ?? (5_000 * 2 ** rateRetries))
+        if (error.status === 429 && error.code !== 'asr_quota_exhausted' && rateRetries < 2 && delay <= 60_000) {
+          rateRetries++
+          await waitToRetry(delay, signal)
+          continue
+        }
+        throw error
+      }
+    }
     signal?.throwIfAborted()
     mergedSentences = mergeTranscriptSegments(mergedSentences, part.sentences)
     timestampsUnaligned ||= Boolean(part.timestampsUnaligned)
@@ -466,6 +532,10 @@ export async function transcribePodcastEpisode(
     const next = part.remoteCursor
     const usableCursor = next && Number.isFinite(next.timeOffset) && next.timeOffset > (cursor?.timeOffset ?? 0) &&
       Number.isSafeInteger(next.byteOffset) && next.byteOffset > (cursor?.byteOffset ?? 0) ? next : undefined
+    // Increase the normal window only after the uncapped opening request succeeds.
+    if (!hasHealthyChunk && !resized) chunkSeconds = 60
+    hasHealthyChunk = true
+    if (usableCursor) usableCursor.targetSeconds = chunkSeconds
     snapshot = {
       sentences: mergedSentences,
       keywords: part.keywords ?? [],
@@ -475,6 +545,7 @@ export async function transcribePodcastEpisode(
       nextByteOffset: usableCursor?.byteOffset,
       remoteCursor: usableCursor,
       source: part.source,
+      transcriptPartial: part.transcriptPartial,
     }
     // Keep a legacy prefix available until a fresh, correctly aligned pass
     // covers it. Continue the fresh pass in memory, never append time-shifted duplicates.
@@ -486,8 +557,6 @@ export async function transcribePodcastEpisode(
       return snapshot
     }
     cursor = usableCursor
+    if (ready && coveredSec >= horizon && mergedSentences.length) return snapshot
   }
-  if (coveredSec < legacyCoverage) throw new Error('这次未能补全现有字幕，已保留原字幕，可稍后重试')
-  if (!mergedSentences.length) throw new Error('目前尚未识别到英文，已保存进度，可继续识别')
-  return snapshot
 }

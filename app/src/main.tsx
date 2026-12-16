@@ -9,9 +9,6 @@ import { CLIP_CACHE_NAME } from './lib/clips'
 import { PlayerProvider } from './store/PlayerContext'
 import { initTheme, initViewport } from './lib/appearance'
 import { initUIPerformance } from './lib/ui-performance'
-import { db } from './lib/db'
-import { loadSettings } from './lib/storage'
-import { translationScheduler } from './lib/translation-scheduler'
 
 initTheme()
 initViewport()
@@ -46,28 +43,6 @@ void purgeStaleCaches()
 
 // 只校验本地索引，不读取整集音频；播放时由 SW 按需读取本地片段。
 void initOffline()
-
-// iOS PWA 重新激活时恢复未完成的字幕翻译任务（不阻塞首屏渲染）。
-async function resumePersistedTranslations() {
-  try {
-    if (loadSettings().hideZh || (typeof navigator !== 'undefined' && navigator.onLine === false)) return
-    const pendingIds = translationScheduler.getPersistedPendingEpisodeIds()
-    if (!pendingIds.length || typeof indexedDB === 'undefined') return
-    const ep = await db.customEpisodes.get(pendingIds[0])
-    if (!ep?.sentences.length) return
-    translationScheduler.ensureEpisode({
-      episodeId: ep.slug,
-      title: ep.title,
-      sentences: ep.sentences,
-      hideZh: false,
-      cacheable: Boolean(ep.youtubeId || ep.audioUrl),
-      isCustom: true,
-    })
-  } catch {
-    // Ignore storage/IndexedDB restrictions at boot
-  }
-}
-setTimeout(() => { void resumePersistedTranslations() }, 800)
 
 // 旧版本用来标记一次性缓存迁移，现在改成每次启动按白名单清理，标志位不再需要
 try {

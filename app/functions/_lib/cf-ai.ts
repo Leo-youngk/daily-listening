@@ -372,14 +372,16 @@ function matchBestTranscriptUrl(block: string): string | undefined {
     const typeMatch = /\btype=["']([^"']+)["']/i.exec(attrs)
     const mime = (typeMatch?.[1] ?? '').toLowerCase()
     const langMatch = /\blanguage=["']([^"']+)["']/i.exec(attrs)
-    const lang = (langMatch?.[1] ?? '').toLowerCase()
+    const lang = (langMatch?.[1] ?? '').trim().toLowerCase()
+    const english = /^en(?:[-_]|$)/.test(lang)
+    if (lang && lang !== 'und' && !english) continue
+    if (mime.includes('html')) continue // no verified timed HTML parser for arbitrary publishers
     let score = 1
     if (mime.includes('vtt') || /\.vtt(\?|$)/i.test(url)) score = 50
     else if (mime.includes('srt') || mime.includes('subrip') || /\.srt(\?|$)/i.test(url)) score = 45
     else if (mime.includes('json') || /\.json(\?|$)/i.test(url)) score = 40
     else if (mime.includes('text/plain') || /\.txt(\?|$)/i.test(url)) score = 15
-    else if (mime.includes('html')) score = 0
-    if (lang.startsWith('en')) score += 10
+    if (english) score += 100
     if (score > bestScore) {
       bestScore = score
       bestUrl = url

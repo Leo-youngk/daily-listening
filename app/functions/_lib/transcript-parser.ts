@@ -96,7 +96,7 @@ export function parsePodcastJsonTranscript(raw: string): ParsedOfficialTranscrip
   if (!list) return null
 
   const out: OfficialTranscriptSentence[] = []
-  let hasValidTimestamps = false
+  let hasValidTimestamps = true
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const row = item as Record<string, unknown>
@@ -111,8 +111,8 @@ export function parsePodcastJsonTranscript(raw: string): ParsedOfficialTranscrip
     if (!en) continue
     const startVal = Number(row.startTime ?? row.start ?? NaN)
     const endVal = Number(row.endTime ?? row.end ?? NaN)
-    const validTime = Number.isFinite(startVal) && startVal >= 0
-    if (validTime) hasValidTimestamps = true
+    const validTime = Number.isFinite(startVal) && startVal >= 0 && (!out.length || startVal >= out.at(-1)!.start)
+    if (!validTime) hasValidTimestamps = false
     const start = validTime ? Number(startVal.toFixed(2)) : 0
     const end = validTime && Number.isFinite(endVal) && endVal >= start
       ? Number(endVal.toFixed(2))
@@ -120,7 +120,7 @@ export function parsePodcastJsonTranscript(raw: string): ParsedOfficialTranscrip
     out.push({ i: out.length, start, end, en, zh: '' })
   }
   if (!out.length) return null
-  return { sentences: out, timestampsUnaligned: !hasValidTimestamps }
+  return { sentences: hasValidTimestamps ? out : out.map(row => ({ ...row, start: 0, end: 0 })), timestampsUnaligned: !hasValidTimestamps }
 }
 
 export function parseOfficialTranscript(raw: string, contentType = '', url = ''): ParsedOfficialTranscript | null {
@@ -136,7 +136,7 @@ export function parseOfficialTranscript(raw: string, contentType = '', url = '')
 
   if (ct.includes('json') || lowerUrl.endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
     const jsonParsed = parsePodcastJsonTranscript(trimmed)
-    if (jsonParsed?.sentences.length) return jsonParsed
+    return jsonParsed
   }
 
   if (
@@ -148,7 +148,7 @@ export function parseOfficialTranscript(raw: string, contentType = '', url = '')
     || trimmed.includes('-->')
   ) {
     const cues = parseSrtOrVtt(trimmed)
-    if (cues.length) return { sentences: cues, timestampsUnaligned: false }
+    return cues.length ? { sentences: cues, timestampsUnaligned: false } : null
   }
 
   // Plain text transcript: preserve text honestly without fabricating timestamps

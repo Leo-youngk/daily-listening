@@ -268,6 +268,23 @@ describe('SubtitleTranslationStore consistency & L1/L2 cache', () => {
 })
 
 describe('TranslationScheduler priority, seeking, dynamic buffer, and lifecycle', () => {
+  it('does not translate a whole 3h42m show by default or restart earlier content after a seek', () => {
+    const sentences = makeSentences(2672, 5)
+    const base = {
+      sentences, translatedIds: new Set<number>(), inFlightIds: new Set<number>(), failedIds: new Set<number>(),
+      playbackRate: 1, avgMsPerSentence: 250, rateLimited: false, urgentOnly: false, isFirstBatch: false,
+    }
+    const translatedIds = new Set(Array.from({ length: 46 }, (_, i) => i))
+    expect(selectNextTranslationBatch({ ...base, currentTime: 0, translatedIds })).toBeNull()
+    const seek = selectNextTranslationBatch({ ...base, currentTime: 10_801, translatedIds })
+    expect(seek?.priority).toBe('P0')
+    expect(seek?.sentences[0].i).toBe(2160)
+    expect(selectNextTranslationBatch({ ...base, currentTime: 20_000, translatedIds })).toBeNull()
+    const untimed = sentences.map((s) => ({ ...s, start: 0, end: 0 }))
+    expect(selectNextTranslationBatch({ ...base, sentences: untimed, currentTime: 0 })?.sentences[0].i).toBe(0)
+    expect(selectNextTranslationBatch({ ...base, sentences: untimed, currentTime: 0, translatedIds })).toBeNull()
+  })
+
   it('prioritizes P0/P1 around current playback position and immediately reprioritizes on seek jump', () => {
     const sentences = makeSentences(60, 5) // 5 minutes
     const base = {

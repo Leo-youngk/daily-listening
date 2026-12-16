@@ -127,6 +127,11 @@ export function useEpisodeTranslations(params: {
     setTask(snap)
   }, [episodeId, talk, sentences, needsTranslation, hideZh])
 
+  useEffect(() => {
+    if (!episodeId) return
+    return () => translationScheduler.deactivateEpisode(episodeId)
+  }, [episodeId])
+
   // Sync hideZh toggle without re-creating the task
   useEffect(() => {
     if (!episodeId || !needsTranslation) return
