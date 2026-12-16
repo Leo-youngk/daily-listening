@@ -146,6 +146,8 @@ export interface CustomEpisodeRecord {
   /** 分段转写已覆盖到的音频秒数（支持断点续传） */
   asrCoveredSec?: number
   asrRemoteCursor?: RemoteAsrCursor
+  /** User opted into automatic continuation for this episode. */
+  asrEnabled?: boolean
   sourceRevision?: string
   addedAt: number
   updatedAt: number

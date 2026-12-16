@@ -16,7 +16,7 @@ function frameAt(bytes: Uint8Array, at: number) {
 }
 
 /** Follow consecutive Layer III headers rather than trusting a sync-shaped byte in an ID3 or audio payload. */
-export function completeMp3Frames(bytes: Uint8Array): { start: number; end: number; seconds: number } | undefined {
+export function completeMp3Frames(bytes: Uint8Array, maxSeconds = Infinity): { start: number; end: number; seconds: number } | undefined {
   const id3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33 && bytes.length >= 10
   const size = id3 ? (((bytes[6] & 127) << 21) | ((bytes[7] & 127) << 14) | ((bytes[8] & 127) << 7) | (bytes[9] & 127)) : 0
   const first = id3 ? 10 + size + ((bytes[5] & 0x10) ? 10 : 0) : 0
@@ -31,6 +31,7 @@ export function completeMp3Frames(bytes: Uint8Array): { start: number; end: numb
     for (;;) {
       const f = frameAt(bytes, end)
       if (!f || f.samplesPerSecond !== head.samplesPerSecond || end + f.size > bytes.length) break
+      if (seconds > 0 && seconds + f.seconds > maxSeconds) break
       seconds += f.seconds
       end += f.size
     }

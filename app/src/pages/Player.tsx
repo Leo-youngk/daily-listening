@@ -35,7 +35,8 @@ import { showName } from '../lib/types'
 import SentenceAiSheet from '../components/SentenceAiSheet'
 import type { SentenceTarget } from '../components/SentenceAiSheet'
 import { transcribePodcastEpisode } from '../lib/ai'
-import { findPublishedEpisodeTranscript, getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
+import type { TranscribePodcastResponse } from '../lib/ai'
+import { enablePodcastAsr, findPublishedEpisodeTranscript, getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
 import YouTubeEmbed from '../components/YouTubeEmbed'
 import { resolveSentenceZh, useEpisodeTranslations } from '../hooks/useEpisodeTranslations'
 
@@ -43,6 +44,9 @@ import { resolveSentenceZh, useEpisodeTranslations } from '../hooks/useEpisodeTr
 type WordMarks = Map<string, 'learning' | 'new'>
 type View = Settings['playerView']
 
+const ASR_WINDOW_SEC = 180
+const ASR_LOW_WATER_SEC = 75
+const ASR_MAX_AUTO_CATCH_UP_SEC = 240
 const VIEWS = [['play', '播放'], ['text', '文稿']] as const
 const RATES = [0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2]
 /** 倍速胶囊点一下轮换的档位；更多档位在"···"里 */
@@ -387,6 +391,8 @@ export default function Player({ slug }: { slug: string }) {
   const [transcribing, setTranscribing] = useState(false)
   const [transcriptionMode, setTranscriptionMode] = useState<'existing' | 'asr'>('existing')
   const autoCaptionAttempt = useRef<string | null>(null)
+  const autoYoutubeRepairAttempt = useRef<string | null>(null)
+  useEffect(() => { autoYoutubeRepairAttempt.current = null }, [slug])
   const [reconnect, setReconnect] = useState(0)
   useEffect(() => {
     const online = () => { autoCaptionAttempt.current = null; setReconnect(n => n + 1) }
@@ -732,11 +738,11 @@ export default function Player({ slug }: { slug: string }) {
 
   // Load missing English captions or retry an incomplete caption/transcription.
   // Once English sentences are saved, TranslationScheduler automatically streams Chinese without manual clicks.
-  const handleGenerateSubtitles = useCallback(async (mode: 'existing' | 'asr' = 'asr') => {
+  const handleGenerateSubtitles = useCallback(async (mode: 'existing' | 'asr' | 'resume' | 'repair' = 'asr') => {
     if (transcriptionAbort.current) return
     const controller = new AbortController()
     transcriptionAbort.current = controller
-    setTranscriptionMode(mode)
+    setTranscriptionMode(mode === 'existing' || mode === 'repair' ? 'existing' : 'asr')
     setTranscribing(true)
     setTranscribeError(null)
     try {
@@ -744,7 +750,7 @@ export default function Player({ slug }: { slug: string }) {
       if (!ep) throw new Error('未找到导入播客记录')
       controller.signal.throwIfAborted()
       if (ep.youtubeId) {
-        if (!ep.sentences.length || ep.transcriptPartial) await refreshYoutubeEpisodeCaptions(slug)
+        if (mode === 'repair' || !ep.sentences.length || ep.transcriptPartial) await refreshYoutubeEpisodeCaptions(slug, mode === 'repair')
         await p.refreshTalk(slug)
         return
       }
@@ -761,40 +767,56 @@ export default function Player({ slug }: { slug: string }) {
           return
         }
       }
-      let lastSaved = false
-      const result = await transcribePodcastEpisode({
-        audioUrl: ep.audioUrl || undefined,
-        audioBlob: ep.localAudioBlob,
-        mimeType: ep.localAudioMime,
-        title: ep.title,
-        duration: ep.duration,
-        transcriptUrl: publishedUrl,
-        officialOnly: mode === 'existing',
-        resumeFromSec: ep.asrCoveredSec,
-        remoteCursor: ep.asrRemoteCursor,
-        existingSentences: ep.sentences,
-      }, controller.signal, async partial => {
+      if (mode === 'resume' && (!ep.asrEnabled || ep.captionSource === 'rss')) return
+      if (mode === 'asr') await enablePodcastAsr(slug)
+      const saveProgress = async (partial: TranscribePodcastResponse) => {
         controller.signal.throwIfAborted()
-        const saved = await saveCustomEpisodeTranscript(slug, partial.sentences, partial.keywords, partial.partialClip, {
-          timestampsUnaligned: partial.timestampsUnaligned,
-          asrCoveredSec: partial.coveredSec,
-          asrRemoteCursor: partial.remoteCursor ?? null,
-          isCurrent: () => !controller.signal.aborted,
-          captionSource: partial.source === 'official' ? 'rss' : 'asr',
-        })
-        lastSaved = Boolean(saved && !partial.partialClip)
+        await saveCustomEpisodeTranscript(slug, partial.sentences, partial.keywords,
+          partial.source === 'official' ? partial.transcriptPartial : partial.partialClip, {
+            timestampsUnaligned: partial.timestampsUnaligned,
+            asrCoveredSec: partial.coveredSec,
+            asrRemoteCursor: partial.remoteCursor ?? null,
+            isCurrent: () => !controller.signal.aborted,
+            captionSource: partial.source === 'official' ? 'rss' : 'asr',
+          })
         await p.refreshTalk(slug)
-      })
-      controller.signal.throwIfAborted()
-      if (lastSaved) return
-      await saveCustomEpisodeTranscript(slug, result.sentences, result.keywords, result.partialClip, {
-        timestampsUnaligned: result.timestampsUnaligned,
-        asrCoveredSec: result.coveredSec,
-        asrRemoteCursor: result.remoteCursor ?? null,
-        isCurrent: () => !controller.signal.aborted,
-        captionSource: result.source === 'official' ? 'rss' : 'asr',
-      })
-      await p.refreshTalk(slug)
+      }
+      const work = async (): Promise<void> => {
+        const latest = await getCustomEpisode(slug)
+        if (!latest) return
+        controller.signal.throwIfAborted()
+        const covered = latest.asrCoveredSec ?? 0
+        const playhead = Math.max(0, getSubtitleTime())
+        if (mode === 'resume' && (playhead < covered - ASR_LOW_WATER_SEC
+          || playhead > covered + ASR_MAX_AUTO_CATCH_UP_SEC
+          || (latest.sentences.length > 0 && !latest.transcriptPartial))) return
+        let lastSaved: TranscribePodcastResponse | undefined
+        const result = await transcribePodcastEpisode({
+          audioUrl: latest.audioUrl || undefined,
+          audioBlob: latest.localAudioBlob,
+          mimeType: latest.localAudioMime,
+          title: latest.title,
+          duration: latest.duration,
+          transcriptUrl: publishedUrl,
+          officialOnly: mode === 'existing',
+          resumeFromSec: latest.asrCoveredSec,
+          remoteCursor: latest.asrRemoteCursor,
+          existingSentences: latest.sentences,
+          targetCoveredSec: Math.min(covered + ASR_WINDOW_SEC,
+            Math.max(covered + ASR_LOW_WATER_SEC, playhead + ASR_WINDOW_SEC)),
+        }, controller.signal, async partial => {
+          await saveProgress(partial)
+          lastSaved = partial
+        })
+        if (lastSaved !== result) await saveProgress(result)
+      }
+      // Serialize across tabs where supported; the DB is reread after obtaining
+      // the lock, so retries start after the most recently committed block.
+      if (navigator.locks) {
+        await navigator.locks.request(`episode-captions:${slug}`, { signal: controller.signal }, work)
+      } else {
+        await work()
+      }
     } catch (err) {
       if (!controller.signal.aborted) setTranscribeError(err instanceof Error ? err.message : 'AI 生成字幕失败，请稍后重试')
     } finally {
@@ -803,7 +825,7 @@ export default function Player({ slug }: { slug: string }) {
         setTranscribing(false)
       }
     }
-  }, [slug, p])
+  }, [slug, p, getSubtitleTime])
 
   useEffect(() => {
     if (!talk?.isCustom || sentences.length > 0 || transcribing) return
@@ -814,6 +836,39 @@ export default function Player({ slug }: { slug: string }) {
     // must not quietly submit the audio to speech recognition.
     void handleGenerateSubtitles('existing')
   }, [handleGenerateSubtitles, sentences.length, slug, talk?.isCustom, talk?.youtubeId, talk?.canCheckPublishedTranscript, transcribing, reconnect])
+
+  useEffect(() => {
+    if (talk?.slug !== slug || !talk.youtubeId || !talk.transcriptPartial || !sentences.length
+      || !(talk.duration > 0) || transcribing || navigator.onLine === false
+      || autoYoutubeRepairAttempt.current === slug) return
+    // Partial English is already usable. Try the deeper source search once for
+    // this opening, and never make another repair just because captions changed.
+    autoYoutubeRepairAttempt.current = slug
+    void handleGenerateSubtitles('repair')
+  }, [handleGenerateSubtitles, sentences.length, slug, talk, transcribing, reconnect])
+
+  // Reading and playback need a short forward buffer, not the whole audio.
+  // Closing iOS may suspend work; reopening restores the last saved chunk.
+  useEffect(() => {
+    if (!talk?.asrEnabled || !talk.originalAudioUrl || talk.youtubeId
+      || talk.captionSource === 'rss' || (!talk.transcriptPartial && sentences.length > 0)
+      || transcribing || transcribeError) return
+    const refill = () => {
+      if (document.hidden || navigator.onLine === false || transcriptionAbort.current) return
+      const playhead = getSubtitleTime()
+      const covered = talk.asrCoveredSec ?? 0
+      if (playhead >= covered - ASR_LOW_WATER_SEC && playhead <= covered + ASR_MAX_AUTO_CATCH_UP_SEC) {
+        void handleGenerateSubtitles('resume')
+      }
+    }
+    refill()
+    const timer = window.setInterval(refill, 5000)
+    document.addEventListener('visibilitychange', refill)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refill)
+    }
+  }, [talk, sentences.length, transcribing, transcribeError, handleGenerateSubtitles, getSubtitleTime])
 
   // Quiet failure notice ONLY after automatic recovery fails. No manual translation trigger in normal flow.
   const translationErrorBanner = !settings.hideZh && translationTask?.status === 'failed' ? (
@@ -865,8 +920,8 @@ export default function Player({ slug }: { slug: string }) {
               : transcribing && displayTalk.asrCoveredSec ? `已识别至 ${Math.floor(displayTalk.asrCoveredSec / 60)}:${String(Math.floor(displayTalk.asrCoveredSec % 60)).padStart(2, '0')}`
               : '当前仅有部分英文字幕'}</span>
             {talk?.isCustom && (
-              <button type="button" className="row-button" disabled={transcribing} onClick={() => void handleGenerateSubtitles()}>
-                {transcribing ? '正在补全…' : displayTalk.youtubeId ? '重试补全' : '继续识别后续'}
+              <button type="button" className="row-button" disabled={transcribing} onClick={() => void handleGenerateSubtitles(displayTalk.captionSource === 'rss' ? 'existing' : 'asr')}>
+                {transcribing ? '正在补全…' : displayTalk.youtubeId || displayTalk.captionSource === 'rss' ? '重试补全' : '继续识别后续'}
               </button>
             )}
           </div>
@@ -933,6 +988,9 @@ export default function Player({ slug }: { slug: string }) {
         />
         <ActionMenu label="播放选项">
           <MenuItem className="app-menu-item" disabled={!talk} onSelect={() => setShowWords(true)}>本集词汇</MenuItem>
+          {talk?.youtubeId && (
+            <MenuItem className="app-menu-item" disabled={transcribing} onSelect={() => void handleGenerateSubtitles('repair')}>重新找原字幕</MenuItem>
+          )}
           <MenuItem className="app-menu-item" onSelect={() => { toggleFavorite(slug); force(x => x + 1) }}>{fav ? '取消收藏' : '收藏节目'}</MenuItem>
           <MenuItem className="app-menu-item" onSelect={() => setShowSettings(true)}>播放设置 · {fmtRate(settings.rate)}</MenuItem>
         </ActionMenu>

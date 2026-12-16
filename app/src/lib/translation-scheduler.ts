@@ -2,8 +2,8 @@
  * Predictive Subtitle TranslationScheduler & Independent Task Lifecycle Engine.
  *
  * Completely decoupled from Player.tsx mount/unmount lifecycle:
- * - Priority tiers (P0 -> P4) anchored on active playback position & user seeks
- * - Reserved urgent concurrency lane (P0/P1 never starved by low-priority P4 work)
+ * - Priority tiers (P0 -> P3) anchored on active playback position & user seeks
+ * - Reserved urgent concurrency lane (P0/P1 never starved by look-ahead work)
  * - Dynamic Translation Buffer (60-120s ahead, adapting to playback rate, subtitle density,
  *   measured model speed, latency, and rate-limit pressure)
  * - Adaptive batching (tiny initial/urgent batches for fast TTFS, larger batches for buffer/background)
@@ -34,7 +34,7 @@ export type TranslationTaskStatus =
   | 'failed'
   | 'cancelled'
 
-export type TranslationPriority = 'P0' | 'P1' | 'P2' | 'P3' | 'P4'
+export type TranslationPriority = 'P0' | 'P1' | 'P2' | 'P3'
 
 export interface TranslationTaskSnapshot {
   episodeId: string
@@ -64,6 +64,8 @@ export interface TranslationEpisodeInput {
   hideZh?: boolean
   cacheable?: boolean
   isCustom?: boolean
+  /** Preload cached cues without making this episode the active player. */
+  activate?: boolean
 }
 
 interface PersistedTaskState {
@@ -137,7 +139,6 @@ const PRIORITY_RANK: Record<TranslationPriority, number> = {
   P1: 1,
   P2: 2,
   P3: 3,
-  P4: 4,
 }
 
 export interface BatchSelection {
@@ -189,7 +190,10 @@ export function selectNextTranslationBatch(params: {
     !translatedIds.has(s.i) && !inFlightIds.has(s.i) && !failedIds.has(s.i) && !isValidTranslationText(s.zh)
 
   // Same boundary as the player: an exact cue start belongs to that cue, not the prior one.
-  const anchor = sentenceAt(sentences, currentTime)
+  const end = sentences[sentences.length - 1].end
+  const untimed = end === 0 && sentences[0].start === 0
+  if (!untimed && currentTime >= end) return null
+  const anchor = untimed ? 0 : sentenceAt(sentences, currentTime)
 
   // Estimate subtitle density (sentences per minute) around anchor
   const windowStart = Math.max(0, anchor - 5)
@@ -248,37 +252,27 @@ export function selectNextTranslationBatch(params: {
   const p1Limit = params.isFirstBatch ? 5 : (params.avgMsPerSentence > 900 ? 4 : 6)
   // Fill the normal lane with nearby rows too. Previously a 4 + 6 + 1 opening
   // burst paid for three starts while translating only eleven sentences.
-  const p1 = collectRange(anchor + 1, anchor + 10, p1Limit)
+  const horizonTime = currentTime + bufferAheadSec
+  // A script without timestamps is a reading preview, not an endless 0:00 batch.
+  const lastWindowIndex = Math.min(sentences.length - 1, anchor + (untimed ? 14 : 120))
+  let p2End = anchor
+  while (p2End < lastWindowIndex && sentences[p2End + 1].start <= horizonTime) p2End++
+  const p1 = collectRange(anchor + 1, Math.min(anchor + 10, p2End), p1Limit)
   if (!params.urgentOnly && !params.rateLimited && p1.length && p1.length < p1Limit) {
-    p1.push(...collectRange(anchor + 11, anchor + 22, 12 - p1.length))
+    p1.push(...collectRange(anchor + 11, Math.min(anchor + 22, p2End), 12 - p1.length))
   }
   if (p1.length) return withContext('P1', p1)
 
   if (params.urgentOnly) return null
 
   // P2: buffer window 60-120s ahead of currentTime
-  const horizonTime = currentTime + bufferAheadSec
-  let p2End = anchor + 10
-  while (p2End + 1 < sentences.length && sentences[p2End + 1].start <= horizonTime) {
-    p2End++
-  }
   const p2BatchSize = params.rateLimited ? 8 : (params.avgMsPerSentence > 800 ? 10 : 14)
   const p2 = collectRange(anchor + 1, p2End, p2BatchSize)
   if (p2.length) return withContext('P2', p2)
 
-  // P3: nearby sentences right before current position or immediately after P2 horizon
+  // P3: recently played lines, useful when the listener goes back a sentence
   const p3Before = collectRange(Math.max(0, anchor - 5), anchor - 1, 6)
   if (p3Before.length) return withContext('P3', p3Before)
-  const p3After = collectRange(p2End + 1, Math.min(sentences.length - 1, p2End + 16), 12)
-  if (p3After.length) return withContext('P3', p3After)
-
-  // P4: remaining untranslated sentences anywhere in the episode (forward from anchor first, then wrap around)
-  const p4BatchSize = params.rateLimited ? 12 : 20
-  const forwardTail = collectRange(p2End + 1, sentences.length - 1, p4BatchSize)
-  if (forwardTail.length) return withContext('P4', forwardTail)
-  const earlierTail = collectRange(0, Math.max(0, anchor - 1), p4BatchSize)
-  if (earlierTail.length) return withContext('P4', earlierTail)
-
   return null
 }
 
@@ -468,8 +462,9 @@ export class TranslationScheduler {
    */
   ensureEpisode(input: TranslationEpisodeInput): TranslationTaskSnapshot {
     const { episodeId, sentences } = input
-    const switched = this.activeEpisodeId !== episodeId
-    this.activeEpisodeId = episodeId
+    const switched = input.activate !== false && this.activeEpisodeId !== episodeId
+    if (input.activate !== false) this.activeEpisodeId = episodeId
+    const primingActiveTask = input.activate === false && this.activeEpisodeId === episodeId
 
     const revision = computeSourceRevision(sentences)
     let task = this.tasks.get(episodeId)
@@ -543,7 +538,7 @@ export class TranslationScheduler {
     // Update dynamic parameters on existing task idempotently
     const currentTask = task!
     let changed = false
-    if (input.currentTime !== undefined && Math.abs(input.currentTime - currentTask.currentTime) >= 0.5) {
+    if (!primingActiveTask && input.currentTime !== undefined && Math.abs(input.currentTime - currentTask.currentTime) >= 0.5) {
       const jumped = Math.abs(input.currentTime - currentTask.currentTime) >= 8
       currentTask.currentTime = input.currentTime
       if (jumped) this.onSeekJump(currentTask)
@@ -585,6 +580,10 @@ export class TranslationScheduler {
     if (!task.hideZh && task.hydrated) {
       this.pump()
     }
+  }
+
+  deactivateEpisode(episodeId: string): void {
+    if (this.activeEpisodeId === episodeId) this.activeEpisodeId = null
   }
 
   /** Pause or resume non-essential translation when user toggles Chinese display. */
@@ -797,14 +796,11 @@ export class TranslationScheduler {
     const rateLimited = this.rateLimitedUntil > 0 && now - this.rateLimitedUntil < 30_000
     const allowedNormal = rateLimited ? 1 : this.maxNormalConcurrency
 
-    // Prioritize active episode first, then any other non-paused queued episodes
-    const orderedTasks = [...this.tasks.values()]
-      .filter(task => task.hydrated && !task.hideZh && task.status !== 'completed' && task.status !== 'cancelled' && task.status !== 'failed')
-      .sort((a, b) => {
-        if (a.episodeId === this.activeEpisodeId && b.episodeId !== this.activeEpisodeId) return -1
-        if (b.episodeId === this.activeEpisodeId && a.episodeId !== this.activeEpisodeId) return 1
-        return b.updatedAt - a.updatedAt
-      })
+    // Only the currently open player's window can start work. Previously
+    // queued lessons can finish an in-flight batch, but cannot spend on tails.
+    const orderedTasks = activeTask?.hydrated && !activeTask.hideZh
+      && activeTask.status !== 'completed' && activeTask.status !== 'cancelled' && activeTask.status !== 'failed'
+      ? [activeTask] : []
 
     let earliestRetry = Infinity
     for (const task of orderedTasks) {
@@ -818,10 +814,6 @@ export class TranslationScheduler {
         const hasNormalSlot = counts.normal < allowedNormal
         const hasUrgentSlot = counts.urgent < this.maxUrgentConcurrency
         if (!hasNormalSlot && !hasUrgentSlot) break
-
-        const isActive = task.episodeId === this.activeEpisodeId
-        // Background episodes never occupy the reserved urgent lane or run while active episode still has P0/P1/P2 work
-        if (!isActive && !hasNormalSlot) break
 
         const urgentOnly = !hasNormalSlot
         const avgMsPerSentence = task.metrics.sentencesTranslated > 0
@@ -855,7 +847,7 @@ export class TranslationScheduler {
         }
         const stamp = { at: startMs }
         this.recentStarts.push(stamp)
-        const firstLine = isActive && selection.priority === 'P0' && task.metrics.requestsSent === 0
+        const firstLine = selection.priority === 'P0' && task.metrics.requestsSent === 0
         const batch = this.dispatchBatch(task, selection, useUrgentLane, firstLine ? startMs + FIRST_LINE_HEAD_START_MS : 0)
         // Dispatch synchronously notifies listeners and serializes the body
         // before calling fetch. Count the budget from the transport start,

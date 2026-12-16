@@ -12,7 +12,7 @@ const assets = { fetch: async () => new Response('', { status: 404 }) }
 const frameSize = 417
 const mp3 = new Uint8Array(640 * 1024)
 for (let i = 0; i + 3 < mp3.length; i += frameSize) mp3.set([0xff, 0xfb, 0x90, 0x00], i)
-const frames = completeMp3Frames(mp3)!
+const frames = completeMp3Frames(mp3, 30)!
 const cursor = { byteOffset: frames.end, timeOffset: frames.seconds, sourceSize: 4_000_000, etag: '"stable"' }
 const opening = { i: 0, start: 1, end: 4, en: 'Opening words.', zh: '' }
 const request = (payload: Record<string, unknown>) => new Request(host + '/api/ai/transcribe-podcast', {
@@ -25,7 +25,7 @@ it('takes one small frame-aligned MP3 block and surfaces real WebVTT times plus 
     'Content-Type': 'audio/mpeg', 'Content-Range': 'bytes 0-655359/4000000', ETag: '"stable"',
   } }))
   vi.stubGlobal('fetch', mockedFetch)
-  const model = vi.fn(async () => ({
+  const model = vi.fn(async (_model: string, _input: Record<string, unknown>) => ({
     vtt: 'WEBVTT\n\n00:01.000 --> 00:04.000\nOpening words.\n',
   }))
   const result = await onRequestPost({
@@ -40,7 +40,9 @@ it('takes one small frame-aligned MP3 block and surfaces real WebVTT times plus 
   })
   expect(cursor.byteOffset % frameSize).toBe(0)
   expect(cursor.byteOffset).toBeLessThan(mp3.length)
-  expect(cursor.timeOffset).toBeGreaterThan(body.sentences[0].end + 30)
+  expect(cursor.timeOffset).toBeGreaterThan(29.9)
+  expect(cursor.timeOffset).toBeLessThanOrEqual(30)
+  expect(atob(String(model.mock.calls[0][1].audio ?? '')).length).toBeLessThan(mp3.length)
   expect(model).toHaveBeenCalledTimes(1)
 })
 
@@ -126,7 +128,7 @@ it('persists partial result before a later error and resumes from the exact pair
   }))
   const progress = vi.fn()
   await expect(transcribePodcastEpisode({ title: 'Episode', audioUrl: audio }, undefined, progress)).rejects.toThrow('Network stopped')
-  expect(progress).toHaveBeenCalledWith(expect.objectContaining(partial))
+  expect(progress).toHaveBeenCalledWith(expect.objectContaining({ ...partial, remoteCursor: { ...cursor, targetSeconds: 60 } }))
   expect(requests[0]).toMatchObject({ byteOffset: 0, timeOffset: 0, skipTranslation: true })
   const resumed = await transcribePodcastEpisode({ title: 'Episode', audioUrl: audio, existingSentences: [opening], remoteCursor: cursor })
   expect(requests[1]).toMatchObject({ byteOffset: cursor.byteOffset, timeOffset: cursor.timeOffset, sourceSize: cursor.sourceSize, audioEtag: cursor.etag })
@@ -144,4 +146,75 @@ it('does not send another block after moving away during a partial-progress save
   await expect(transcribePodcastEpisode({ title: 'Episode', audioUrl: audio }, controller.signal, () => controller.abort()))
     .rejects.toMatchObject({ name: 'AbortError' })
   expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('retries a timed-out ASR chunk at half duration, keeps the saved cursor, and stops at playback horizon', async () => {
+  const requests: Record<string, unknown>[] = []
+  const nextCursor = { ...cursor, byteOffset: cursor.byteOffset + 300_000, timeOffset: cursor.timeOffset + 29.9 }
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)))
+    if (requests.length === 1) return Response.json({ error: 'ASR timeout', code: 'asr_inference_timeout' }, { status: 504 })
+    return Response.json({ source: 'asr', sentences: [
+      { i: 0, en: 'After the saved block.', zh: '', start: cursor.timeOffset + 1, end: cursor.timeOffset + 3 },
+    ], partialClip: true, coveredSec: nextCursor.timeOffset, remoteCursor: nextCursor })
+  }))
+  const progress = vi.fn()
+  const result = await transcribePodcastEpisode({
+    title: 'A 3h42m podcast', audioUrl: audio, duration: 13_358, remoteCursor: cursor,
+    existingSentences: [opening], targetCoveredSec: cursor.timeOffset + 20,
+  }, undefined, progress)
+  expect(requests).toEqual([
+    expect.objectContaining({ byteOffset: cursor.byteOffset, timeOffset: cursor.timeOffset, chunkSeconds: 60 }),
+    expect.objectContaining({ byteOffset: cursor.byteOffset, timeOffset: cursor.timeOffset, chunkSeconds: 30 }),
+  ])
+  expect(result.sentences.map(line => line.en)).toEqual(['Opening words.', 'After the saved block.'])
+  expect(result.remoteCursor).toMatchObject({ ...nextCursor, targetSeconds: 30 })
+  expect(result.partialClip).toBe(true)
+  expect(progress).toHaveBeenCalledTimes(1)
+})
+
+it('respects Retry-After without dividing the audio or repeating completed blocks', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const requests: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)))
+    if (requests.length === 1) return Response.json({ error: 'Busy', code: 'asr_rate_limited' }, { status: 429, headers: { 'Retry-After': '9' } })
+    return Response.json({ source: 'asr', sentences: [
+      { i: 0, en: 'The final section.', zh: '', start: cursor.timeOffset + 1, end: cursor.timeOffset + 3 },
+    ], partialClip: false, coveredSec: cursor.timeOffset + 10 })
+  }))
+  const pending = transcribePodcastEpisode({ title: 'Episode', audioUrl: audio, remoteCursor: cursor, existingSentences: [opening] })
+  await vi.advanceTimersByTimeAsync(8_999)
+  expect(requests).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(requests).toHaveLength(2)
+  expect(requests[1]).toEqual(requests[0])
+  expect((await pending).sentences).toHaveLength(2)
+})
+
+it('distinguishes the provider daily quota from a transient rate limit without sending another inference', async () => {
+  const model = vi.fn(async () => { throw new Error('3036: Account limited') })
+  const res = await onRequestPost({
+    request: request({ audioBase64: btoa('x'.repeat(2048)), skipTranslation: true }),
+    env: { AI: { run: model }, ASSETS: assets }, waitUntil: vi.fn(),
+  })
+  expect(res.status).toBe(429)
+  expect(await res.json()).toMatchObject({ code: 'asr_quota_exhausted' })
+  const fetcher = vi.fn(async () => Response.json({ error: 'Quota', code: 'asr_quota_exhausted' }, { status: 429 }))
+  vi.stubGlobal('fetch', fetcher)
+  await expect(transcribePodcastEpisode({ title: 'Episode', audioUrl: audio })).rejects.toThrow('Quota')
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('does not burn more than the requested window on a silent or non-English remote episode', async () => {
+  const next = { byteOffset: 100_000, timeOffset: 30 }
+  const fetcher = vi.fn(async () => Response.json({
+    source: 'asr', partialClip: true, coveredSec: 30, sentences: [], remoteCursor: next,
+  }))
+  vi.stubGlobal('fetch', fetcher)
+  const progress = vi.fn()
+  const result = await transcribePodcastEpisode({ title: 'Silent recording', audioUrl: audio, targetCoveredSec: 30 }, undefined, progress)
+  expect(result).toMatchObject({ partialClip: true, sentences: [], remoteCursor: next })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(progress).toHaveBeenCalledTimes(1)
 })

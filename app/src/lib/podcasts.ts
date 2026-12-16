@@ -143,8 +143,8 @@ export async function searchYoutubeVideos(query: string, signal?: AbortSignal) {
   return data.results ?? []
 }
 
-export async function fetchYoutubeVideo(url: string, signal?: AbortSignal): Promise<YoutubeImportResult> {
-  const res = await fetch(`/api/youtube/import?url=${encodeURIComponent(url.trim())}`, { signal })
+export async function fetchYoutubeVideo(url: string, signal?: AbortSignal, repair = false): Promise<YoutubeImportResult> {
+  const res = await fetch(`/api/youtube/import?url=${encodeURIComponent(url.trim())}${repair ? '&repair=1' : ''}`, { signal })
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: '解析 YouTube 链接失败' })) as { error?: string }
     throw new Error(err.error || '解析 YouTube 链接失败')
@@ -190,6 +190,7 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
     hasTranscript: ep.sentences.length > 0,
     transcriptPartial: ep.transcriptPartial,
     asrCoveredSec: ep.asrCoveredSec,
+    asrEnabled: ep.asrEnabled,
     canCheckPublishedTranscript: Boolean(ep.transcriptUrl || (ep.feedUrl && ep.feedUrl !== ep.audioUrl)),
     timestampsUnaligned: ep.timestampsUnaligned,
     youtubeId: ep.youtubeId,
@@ -212,6 +213,15 @@ export async function findPublishedEpisodeTranscript(episode: CustomEpisodeRecor
 
 export async function getCustomEpisode(slug: string): Promise<CustomEpisodeRecord | undefined> {
   return db.customEpisodes.get(slug)
+}
+
+export async function enablePodcastAsr(slug: string): Promise<void> {
+  await db.transaction('rw', db.customEpisodes, async () => {
+    const episode = await db.customEpisodes.get(slug)
+    if (episode && !episode.youtubeId && !isEpisodeTombstoned(slug)) {
+      await db.customEpisodes.update(slug, { asrEnabled: true })
+    }
+  })
 }
 
 export async function loadCustomEpisodeTalk(slug: string): Promise<TalkData | null> {
@@ -241,11 +251,11 @@ export async function loadCustomEpisodeTalk(slug: string): Promise<TalkData | nu
   }
 }
 
-function triggerAutoTranslationIfReady(record: CustomEpisodeRecord) {
-  if (!record.sentences.length) return
+
+function primeCaptionTranslation(record: CustomEpisodeRecord) {
+  if (!record.sentences.length || !record.sentences.some(sentence => !isValidTranslationText(sentence.zh))) return
   const settings = loadSettings()
   if (settings.hideZh) return
-  if (!record.sentences.some(sentence => !isValidTranslationText(sentence.zh))) return
   translationScheduler.ensureEpisode({
     episodeId: record.slug,
     title: record.title,
@@ -255,6 +265,7 @@ function triggerAutoTranslationIfReady(record: CustomEpisodeRecord) {
     hideZh: false,
     cacheable: Boolean(record.youtubeId || record.audioUrl),
     isCustom: true,
+    activate: false,
   })
 }
 
@@ -348,26 +359,26 @@ export async function importYoutubeEpisode(video: YoutubeImportResult, playlistI
   }
   const saved = await saveImport(record, playlistId)
   notifyCustomEpisodes()
-  triggerAutoTranslationIfReady(saved)
+  primeCaptionTranslation(saved)
   return saved
 }
 
 /** Refresh captions on an already imported YouTube entry without routing it to audio ASR. */
 const pendingCaptions = new Map<string, Promise<CustomEpisodeRecord>>()
-export function refreshYoutubeEpisodeCaptions(slug: string): Promise<CustomEpisodeRecord> {
+export function refreshYoutubeEpisodeCaptions(slug: string, repair = false): Promise<CustomEpisodeRecord> {
   const existing = pendingCaptions.get(slug)
   if (existing) return existing
-  const job: Promise<CustomEpisodeRecord> = loadYoutubeCaptions(slug, (): boolean => pendingCaptions.get(slug) === job).finally(() => {
+  const job: Promise<CustomEpisodeRecord> = loadYoutubeCaptions(slug, (): boolean => pendingCaptions.get(slug) === job, repair).finally(() => {
     if (pendingCaptions.get(slug) === job) pendingCaptions.delete(slug)
   })
   pendingCaptions.set(slug, job)
   return job
 }
 
-async function loadYoutubeCaptions(slug: string, isCurrent: () => boolean): Promise<CustomEpisodeRecord> {
+async function loadYoutubeCaptions(slug: string, isCurrent: () => boolean, repair: boolean): Promise<CustomEpisodeRecord> {
   const existing = await getCustomEpisode(slug)
   if (!existing?.youtubeId) throw new Error('未找到 YouTube 视频记录')
-  const video = await fetchYoutubeVideo(`https://www.youtube.com/watch?v=${existing.youtubeId}`)
+  const video = await fetchYoutubeVideo(`https://www.youtube.com/watch?v=${existing.youtubeId}`, undefined, repair || Boolean(existing.transcriptPartial))
   if (!isCurrent()) throw new Error('这期节目已移除')
   if (!video.sentences.length) {
     const reason = {
@@ -493,6 +504,23 @@ export async function saveCustomEpisodeTranscript(
     const existing = await db.customEpisodes.get(slug)
     if (!existing || (extra?.isCurrent && !extra.isCurrent())) return
     if (extra?.youtubeId && extra.youtubeId !== existing.youtubeId) return
+    if (extra?.captionSource === 'asr' && existing.captionSource === 'asr'
+      && (existing.asrCoveredSec ?? 0) > (extra.asrCoveredSec ?? 0)) {
+      // A late request from another tab may not overwrite a newer checkpoint.
+      savedRecord = existing
+      return
+    }
+    if (extra?.captionSource === 'rss' && existing.sentences.length && !existing.timestampsUnaligned) {
+      const existingEnd = existing.asrCoveredSec ?? existing.sentences.at(-1)!.end
+      const candidateEnd = extra.asrCoveredSec ?? sentences.at(-1)?.end ?? 0
+      if (extra.timestampsUnaligned || (transcriptPartial &&
+        (existing.captionSource === 'asr' || !existing.transcriptPartial || candidateEnd <= existingEnd))) {
+        // Untimed or incomplete publisher text cannot safely replace timed speech
+        // recognition and its resume cursor. A complete matching track still can.
+        savedRecord = existing
+        return
+      }
+    }
     if (extra?.youtubeId && !shouldUseYoutubeCaptions(sentences, transcriptPartial, existing)) {
       // A successful retry can return a shorter prefix; preserve the useful cues.
       savedRecord = existing
@@ -578,7 +606,6 @@ export async function saveCustomEpisodeTranscript(
 
   if (savedRecord) {
     notifyCustomEpisodes()
-    triggerAutoTranslationIfReady(savedRecord)
   }
   return savedRecord
 }

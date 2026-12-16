@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { buildYoutubeEpisode, fetchYoutubeEpisode } from '../functions/_lib/youtube'
 import { onRequestGet } from '../functions/api/youtube/import'
 import { db } from '../src/lib/db'
-import { deleteCustomEpisode, importYoutubeEpisode, refreshYoutubeEpisodeCaptions } from '../src/lib/podcasts'
+import { deleteCustomEpisode, importRemoteEpisode, importYoutubeEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../src/lib/podcasts'
 import { TranslationScheduler, selectNextTranslationBatch, translationScheduler } from '../src/lib/translation-scheduler'
 import { computeSourceRevision, resetTranslationStoreForTests, saveSentenceTranslations } from '../src/lib/translation-store'
 
@@ -200,4 +200,31 @@ it('keeps a pending visible-line translation across progressive ASR appends, abo
     scheduler.destroy()
     for (const batch of batches) batch.complete(Response.json({ sentences: [] }))
   }
+})
+
+it('protects timed 20-minute ASR and its resume cursor from partial or untimed publisher replacements', async () => {
+  vi.stubGlobal('window', { dispatchEvent: vi.fn() })
+  vi.spyOn(translationScheduler, 'ensureEpisode').mockImplementation(() => ({} as never))
+  const ep = await importRemoteEpisode({ title: 'Interview', show: 'Podcast', audioUrl: 'https://audio.example/episode.mp3', duration: 7200 })
+  const opening = { i: 0, start: 0, end: 4, en: 'Opening words.', zh: '开头。' }
+  const ending = { i: 1, start: 1195, end: 1200, en: 'Keep this subtitle and continue here.', zh: '从这里继续。' }
+  const cursor = { byteOffset: 9_600_000, timeOffset: 1200, sourceSize: 57_600_000 }
+  await saveCustomEpisodeTranscript(ep.slug, [opening, ending], [], true, {
+    captionSource: 'asr', asrCoveredSec: 1200, asrRemoteCursor: cursor, timestampsUnaligned: false,
+  })
+  for (const unaligned of [false, true]) {
+    const result = await saveCustomEpisodeTranscript(ep.slug, [{ ...opening, en: 'Publisher opening.' }], [], !unaligned, {
+      captionSource: 'rss', asrCoveredSec: unaligned ? 0 : 4, asrRemoteCursor: null, timestampsUnaligned: unaligned,
+    })
+    expect(result).toMatchObject({
+      sentences: [opening, ending], captionSource: 'asr', asrRemoteCursor: cursor, asrCoveredSec: 1200, timestampsUnaligned: false,
+    })
+  }
+  const full = [
+    { ...opening, en: 'Publisher opening.' },
+    { ...ending, start: 7195, end: 7200, en: 'Publisher ending.' },
+  ]
+  expect(await saveCustomEpisodeTranscript(ep.slug, full, [], false, {
+    captionSource: 'rss', asrCoveredSec: 7200, asrRemoteCursor: null, timestampsUnaligned: false,
+  })).toMatchObject({ sentences: full, captionSource: 'rss', asrCoveredSec: 7200, asrRemoteCursor: undefined, timestampsUnaligned: false })
 })

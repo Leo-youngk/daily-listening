@@ -25,6 +25,7 @@ import {
   overEdgeRateLimit,
 } from '../../_lib/cf-ai'
 import { translatePodcastSentences } from '../../_lib/podcast-translation'
+import { assessCaptionCoverage } from '../../_lib/caption-coverage'
 import { parseOfficialTranscript, parseSrtOrVtt } from '../../_lib/transcript-parser'
 
 interface TranscriptResult {
@@ -34,10 +35,15 @@ interface TranscriptResult {
 
 const MAX_OFFICIAL_TRANSCRIPT_BYTES = 2 * 1024 * 1024
 const FIRST_REMOTE_MP3_BYTES = 640 * 1024
-const EARLY_REMOTE_MP3_BYTES = 1024 * 1024
 const NEXT_REMOTE_MP3_BYTES = 3 * 1024 * 1024
 const UPSTREAM_AUDIO_TIMEOUT_MS = 22_000
 const WHISPER_TIMEOUT_MS = 20_000
+
+function upstreamRateLimit(retryAfter = '5'): Response {
+  const response = jsonResp({ error: '英文识别暂时受限，已保存进度，稍后继续', code: 'asr_rate_limited' }, 429)
+  response.headers.set('Retry-After', retryAfter)
+  return response
+}
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -137,12 +143,14 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         mimeType?: unknown
         title?: unknown
         transcriptUrl?: unknown
+        mediaDurationSec?: unknown
         skipTranslation?: unknown
         officialOnly?: unknown
         timeOffset?: unknown
         byteOffset?: unknown
         sourceSize?: unknown
         audioEtag?: unknown
+        chunkSeconds?: unknown
       }
       title = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : ''
       skipTranslation = body.skipTranslation === true
@@ -155,6 +163,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       const officialOnly = body.officialOnly === true
       transcriptUrl = typeof body.transcriptUrl === 'string' ? body.transcriptUrl.trim() : ''
 
+      let publisherMissing = !transcriptUrl
       // 1) Official RSS <podcast:transcript> takes precedence over Whisper ASR
       if (transcriptUrl && byteOffset === 0 && timeOffset === 0) {
         try {
@@ -170,17 +179,21 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
               transcriptUrl,
             )
             if (parsed?.sentences.length) {
-              const coveredSec = parsed.timestampsUnaligned
-                ? 0
-                : parsed.sentences[parsed.sentences.length - 1]?.end ?? 0
+              const duration = typeof body.mediaDurationSec === 'number' ? body.mediaDurationSec : 0
+              const lastTimestamp = parsed.sentences.reduce((last, row) => Math.max(last, row.start, row.end), 0)
+              // Duration cannot align different edits. A substantial overrun is evidence this
+              // file might refer to a different audio version: keep text, disable syncing.
+              const timestampsUnaligned = parsed.timestampsUnaligned ||
+                (Number.isFinite(duration) && duration > 0 && lastTimestamp > duration + Math.max(15, duration * 0.02))
+              const captionCoverage = timestampsUnaligned ? undefined : assessCaptionCoverage(parsed.sentences, duration)
+              const coveredSec = captionCoverage?.contiguousEndSec ?? 0
+              const transcriptPartial = Boolean(captionCoverage && captionCoverage.state !== 'complete')
+              const sourceMeta = { partialClip: false, timestampsUnaligned, coveredSec, transcriptPartial, captionCoverage, source: 'official' }
               if (skipTranslation) {
                 return jsonResp({
                   sentences: parsed.sentences,
                   keywords: [],
-                  partialClip: false,
-                  timestampsUnaligned: parsed.timestampsUnaligned,
-                  coveredSec,
-                  source: 'official',
+                  ...sourceMeta,
                 })
               }
               const translated = await translatePodcastSentences(env, parsed.sentences, {
@@ -189,22 +202,22 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
               })
               return jsonResp({
                 ...translated,
-                partialClip: false,
-                timestampsUnaligned: parsed.timestampsUnaligned,
-                coveredSec,
-                source: 'official',
+                ...sourceMeta,
               })
             }
+          } else {
+            publisherMissing = officialRes.status === 404 || officialRes.status === 410
+            await officialRes.body?.cancel()
           }
         } catch {
-          // Official transcript unavailable or malformed; continue cleanly to ASR fallback
+          // Do not mistake transport/parser failures for evidence of a missing transcript.
         }
       }
 
       if (officialOnly) {
-        return transcriptUrl
-          ? jsonResp({ error: '发布方字幕暂时无法读取，可以重试原字幕；未启动 AI 识别', code: 'publisher_unavailable' }, 503)
-          : jsonResp({ error: '这期暂未找到发布方字幕', code: 'publisher_missing' }, 404)
+        return publisherMissing
+          ? jsonResp({ error: '这期暂未找到发布方字幕', code: 'publisher_missing' }, 404)
+          : jsonResp({ error: '发布方字幕暂时无法读取，可以重试原字幕；未启动 AI 识别', code: 'publisher_unavailable' }, 503)
       }
 
       if (typeof body.audioBase64 === 'string' && body.audioBase64) {
@@ -219,9 +232,15 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         if (!rawUrl) return jsonResp({ error: '请提供音频地址或本地音频文件' }, 400)
         // Small opening MP3 range reaches ASR without downloading many minutes of audio.
         // Preserve complete container headers for other audio formats.
-        const progressiveMp3 = skipTranslation && /\.mp3(?:$|[?#])/i.test(rawUrl)
-        const maxBytes = !progressiveMp3 ? MAX_AUDIO_BYTES
-          : !byteOffset ? FIRST_REMOTE_MP3_BYTES : timeOffset < 70 ? EARLY_REMOTE_MP3_BYTES : NEXT_REMOTE_MP3_BYTES
+        const progressiveMp3 = skipTranslation && (byteOffset > 0 || /\.mp3(?:$|[?#])/i.test(rawUrl))
+        const targetSeconds = typeof body.chunkSeconds === 'number' && Number.isFinite(body.chunkSeconds)
+          ? Math.min(90, Math.max(12, body.chunkSeconds))
+          : byteOffset ? 60 : 30
+        // Estimate a modest HTTP range from measured bytes/second only to
+        // limit transfer. The actual ASR/time cursor is always frame-based.
+        const nextReadBytes = Math.floor(byteOffset / Math.max(1, timeOffset) * targetSeconds * 1.3)
+        const maxBytes = !progressiveMp3 ? MAX_AUDIO_BYTES : !byteOffset ? FIRST_REMOTE_MP3_BYTES
+          : Math.max(128 * 1024, Math.min(NEXT_REMOTE_MP3_BYTES, nextReadBytes))
         const rangeEnd = byteOffset + maxBytes - 1
         const sourceSizeBefore = typeof body.sourceSize === 'number' && body.sourceSize > 0 ? body.sourceSize : undefined
         const etagBefore = typeof body.audioEtag === 'string' && body.audioEtag.length <= 200 ? body.audioEtag : undefined
@@ -234,6 +253,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
           },
           signal: AbortSignal.any([request.signal, audioTimeout]),
         }, env)
+        if (upstream.status === 429) return upstreamRateLimit(upstream.headers.get('Retry-After') ?? undefined)
         if (!upstream.ok) {
           return jsonResp({ error: `音频源拉取失败（HTTP ${upstream.status}）` }, 502)
         }
@@ -274,10 +294,16 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         const slice = buffer.subarray(0, offset)
         const endPosition = byteOffset + offset
         partialClip = sourceSize ? endPosition < sourceSize : offset === maxBytes
-        const frames = mimeType === 'audio/mpeg' ? completeMp3Frames(slice) : undefined
+        const cappedMp3 = skipTranslation && mimeType === 'audio/mpeg' && upstream.status === 206
+        const frames = mimeType === 'audio/mpeg' ? completeMp3Frames(slice, cappedMp3 ? targetSeconds : undefined) : undefined
+        if (partialClip && upstream.status !== 206) {
+          return jsonResp({ error: '音频源不支持分段续传，已保留字幕。可导入有权限使用的本地音频。', code: 'asr_range_unsupported' }, 422)
+        }
         if (frames) {
           audioBytes = slice.subarray(frames.start, frames.end)
           remoteDuration = frames.seconds
+          // A capped frame window may stop before EOF even when a range reaches EOF.
+          if (cappedMp3 && slice.length - frames.end > 2_048) partialClip = true
           if (partialClip && upstream.status === 206) {
             nextByteOffset = byteOffset + frames.end
             remoteCursor = {
@@ -389,7 +415,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     const result = await Promise.race([modelCall, new Promise(resolve => {
       timeout = setTimeout(() => resolve(timeoutResult), WHISPER_TIMEOUT_MS)
     })]).finally(() => { if (timeout) clearTimeout(timeout) })
-    if (result === timeoutResult) return jsonResp({ error: '英文识别暂时超时，已保留现有字幕，请重试' }, 504)
+    if (result === timeoutResult) return jsonResp({ error: '英文识别暂时超时，已保留现有字幕，请重试', code: 'asr_inference_timeout' }, 504)
     const whisperOut = result as {
       text?: string
       vtt?: string
@@ -404,7 +430,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       ? parseSrtOrVtt(whisperOut.vtt).map(s => ({ start: s.start, end: s.end, text: s.en }))
       : []).filter(s => !remoteDuration || s.start! < remoteDuration)
 
-    if (!rawSegments.length && !whisperOut.text?.trim() && !remoteCursor) {
+    if (!rawSegments.length && !whisperOut.text?.trim() && !remoteDuration) {
       return jsonResp({ error: '未能从音频中识别出清晰英文语音' }, 422)
     }
 
@@ -451,7 +477,15 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       waitUntil: promise => context.waitUntil(promise),
     })
     return jsonResp({ ...translated, partialClip, timestampsUnaligned, nextByteOffset, coveredSec, source: 'asr' })
-  } catch {
+  } catch (error) {
+    // Workers AI bindings may expose a structured status on quota/rate errors.
+    const typed = error as { status?: number; code?: number | string; message?: string } | null
+    const code = Number(typed?.code) || Number(/^(?:AiError:\s*)?(3036|3040|3007):/m.exec(typed?.message ?? '')?.[1])
+    if (code === 3036) return jsonResp({ error: '今日英文识别额度已用完，已保存字幕和进度，额度恢复后可继续', code: 'asr_quota_exhausted' }, 429)
+    if (code === 3040 || typed?.status === 429) return upstreamRateLimit()
+    if (code === 3007 || typed?.status === 408) {
+      return jsonResp({ error: '英文识别暂时超时，已保留现有字幕，请重试', code: 'asr_inference_timeout' }, 504)
+    }
     console.warn('Podcast transcription or translation could not complete')
     return jsonResp({ error: '音频识别或字幕翻译暂未完成，请稍后重试' }, 502)
   }

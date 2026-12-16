@@ -32,8 +32,10 @@ it('opens a partial transcript, keeps better cues when retry returns less, and r
   const payload = { ...video, hasCaptions: true, captionSource: 'panel', transcriptPartial: true, sentences: [opening, second] }
   vi.stubGlobal('fetch', vi.fn(async () => Response.json(payload)))
   expect((await refreshYoutubeEpisodeCaptions(record.slug)).transcriptPartial).toBe(true)
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...payload, sentences: [opening] })))
+  const repair = vi.fn(async (_url: string) => Response.json({ ...payload, sentences: [opening] }))
+  vi.stubGlobal('fetch', repair)
   expect((await refreshYoutubeEpisodeCaptions(record.slug)).sentences).toHaveLength(2)
+  expect(repair.mock.calls[0]?.[0]).toContain('&repair=1')
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...payload, transcriptPartial: false, sentences: [{ ...opening, zh: '' }, second, ending] })))
   const complete = await refreshYoutubeEpisodeCaptions(record.slug)
   expect(complete.transcriptPartial).toBe(false)
@@ -43,4 +45,16 @@ it('opens a partial transcript, keeps better cues when retry returns less, and r
   expect((await refreshYoutubeEpisodeCaptions(record.slug)).sentences).toHaveLength(3)
   expect((await importYoutubeEpisode({ ...video, sentences: payload.sentences, transcriptPartial: true })).sentences).toHaveLength(3)
   expect((await importYoutubeEpisode(video)).transcriptPartial).toBe(false)
+})
+
+it('a user-requested repair checks deeper even when old cached metadata incorrectly said complete', async () => {
+  const oldRow = { i: 0, start: 0, end: 3, en: 'Keep me if new captions are worse.', zh: '' }
+  const old = await importYoutubeEpisode({ ...video, sentences: [oldRow], transcriptPartial: false })
+  const repair = vi.fn(async (_url: string) => Response.json({
+    ...video, hasCaptions: true, transcriptPartial: true, sentences: [{ ...oldRow, en: 'Not an upgrade.' }],
+  }))
+  vi.stubGlobal('fetch', repair)
+  const checked = await refreshYoutubeEpisodeCaptions(old.slug, true)
+  expect(repair.mock.calls[0]?.[0]).toContain('&repair=1')
+  expect(checked.sentences[0]).toEqual(oldRow)
 })
