@@ -159,11 +159,12 @@ export function registerWithEngine(slug: string, position?: number): Promise<boo
   const pending = registering.get(slug)
   if (pending) return pending
   const job = (async () => {
-    const record = await db.customEpisodes.get(slug)
-    if (!record) return false
-    const body = engineRequestFor(record, position)
-    if (!body) return false
+    // Never rejects: a local storage error must hand the episode back to the in-app flow, like a network error.
     try {
+      const record = await db.customEpisodes.get(slug)
+      if (!record) return false
+      const body = engineRequestFor(record, position)
+      if (!body) return false
       const state = await request<EngineStateWire>('/episodes', { method: 'POST', body: JSON.stringify(body) })
       await applyEngineState(slug, state)
       return true

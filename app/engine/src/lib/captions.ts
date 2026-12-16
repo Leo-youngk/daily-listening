@@ -110,7 +110,7 @@ function endsSentence(word: string, next: Token | undefined): boolean {
   if (/^[A-Z]\.$/.test(word)) return false // initials: "J. R. R."
   if (!next) return true
   // Lowercase continuation after "." is usually a decimal, URL or a caption glitch.
-  return /^["'“‘(\[]?[A-Z0-9¿¡]/.test(next.text) || next.turn
+  return /^["'“‘([]?[A-Z0-9¿¡]/.test(next.text) || next.turn
 }
 
 const CLAUSE_BREAK = /[,;:—–]$|^-$/

@@ -44,7 +44,7 @@ export function useEngineEpisode(params: {
       if (!ok) { setFailed(true); return }
       setRegistered(true)
       refresh.current()
-    })
+    }, () => { if (alive) setFailed(true) })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, engineId, capable])
