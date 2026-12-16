@@ -322,7 +322,7 @@ export class TranslationScheduler {
   private nextBatchId = 1
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private retryTimerAt = 0
-  private readonly recentStarts: number[] = []
+  private readonly recentStarts: { at: number }[] = []
   private consecutiveProviderFailures = 0
   private circuitOpenUntil = 0
   private rateLimitedUntil = 0
@@ -807,17 +807,23 @@ export class TranslationScheduler {
         if (!useUrgentLane && !hasNormalSlot) break
 
         const startMs = Date.now()
-        while (this.recentStarts.length && this.recentStarts[0] <= startMs - TRANSLATION_START_WINDOW_MS) this.recentStarts.shift()
+        this.recentStarts.sort((a, b) => a.at - b.at)
+        while (this.recentStarts.length && this.recentStarts[0].at <= startMs - TRANSLATION_START_WINDOW_MS) this.recentStarts.shift()
         if (this.recentStarts.length >= MAX_STARTS_PER_WINDOW) {
-          this.schedulePumpAt(this.recentStarts[0] + TRANSLATION_START_WINDOW_MS)
+          this.schedulePumpAt(this.recentStarts[0].at + TRANSLATION_START_WINDOW_MS)
           return
         }
-        this.recentStarts.push(startMs)
+        const stamp = { at: startMs }
+        this.recentStarts.push(stamp)
         const firstLine = isActive && selection.priority === 'P0' && task.metrics.requestsSent === 0
-        const headStartUntil = firstLine ? Date.now() + FIRST_LINE_HEAD_START_MS : 0
-        this.dispatchBatch(task, selection, useUrgentLane, headStartUntil)
+        const batch = this.dispatchBatch(task, selection, useUrgentLane, firstLine ? startMs + FIRST_LINE_HEAD_START_MS : 0)
+        // Dispatch synchronously notifies listeners and serializes the body
+        // before calling fetch. Count the budget from the transport start,
+        // not from reservation time, so slow devices get the full head start.
+        stamp.at = Date.now()
         if (firstLine) {
-          this.schedulePumpAt(headStartUntil)
+          batch.headStartUntil = stamp.at + FIRST_LINE_HEAD_START_MS
+          this.schedulePumpAt(batch.headStartUntil)
           return
         }
       }
@@ -828,7 +834,7 @@ export class TranslationScheduler {
     }
   }
 
-  private dispatchBatch(task: EpisodeTask, selection: BatchSelection, urgent: boolean, headStartUntil: number): void {
+  private dispatchBatch(task: EpisodeTask, selection: BatchSelection, urgent: boolean, headStartUntil: number): ActiveBatch {
     const batchId = this.nextBatchId++
     const controller = new AbortController()
     const sentenceIds = selection.sentences.map(s => s.i)
@@ -852,6 +858,7 @@ export class TranslationScheduler {
     this.notify(task)
 
     void this.runBatch(task, batch, selection)
+    return batch
   }
 
   private async runBatch(task: EpisodeTask, batch: ActiveBatch, selection: BatchSelection): Promise<void> {

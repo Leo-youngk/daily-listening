@@ -93,26 +93,57 @@ it('translates the exact active cue at a shared boundary and detects edits outsi
 })
 
 it('preempts one stale lane on a distant seek, without restarting work at every normal transition', async () => {
+  // Leave IndexedDB scheduling real while making exact queue deadlines deterministic.
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const batches: number[][] = []
   const starts: number[] = []
+  const aborted: number[][] = []
   const scheduler = new TranslationScheduler({ persistTasks: false, fetchImpl: async (_url, init) => {
+    // Simulate synchronous preparation time before the first transport start.
+    if (!batches.length) vi.setSystemTime(Date.now() + 6)
+    const ids = JSON.parse(String(init?.body)).sentences.map((s: { i: number }) => s.i) as number[]
     starts.push(Date.now())
-    batches.push(JSON.parse(String(init?.body)).sentences.map((s: { i: number }) => s.i))
-    return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))
+    batches.push(ids)
+    return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => {
+      aborted.push(ids)
+      reject(new Error('aborted'))
+    }))
   } })
   try {
     scheduler.ensureEpisode({ episodeId: 'seek', title: '', sentences })
-    await vi.waitFor(() => expect(batches).toHaveLength(1))
+    // The first request starts after asynchronous IndexedDB hydration.
+    await vi.waitFor(() => expect(batches).toHaveLength(1), { interval: 1 })
+    const start = starts[0]
     expect(batches[0]).toEqual([0, 1, 2, 3])
-    await vi.waitFor(() => expect(batches).toHaveLength(3), { timeout: 2_000 })
-    expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(350)
-    expect(starts[2] - starts[0]).toBeGreaterThanOrEqual(1000)
+
+    await vi.advanceTimersByTimeAsync(start + 349 - Date.now())
+    expect(batches).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(batches).toHaveLength(2)
+    expect(starts[1]).toBe(start + 350)
+
+    await vi.advanceTimersByTimeAsync(649)
+    expect(batches).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(batches).toHaveLength(3)
+    expect(starts[2]).toBe(start + 1000)
     expect(batches.flat().length).toBeGreaterThan(11)
+
     scheduler.updatePlaybackPosition('seek', 10)
     expect(batches).toHaveLength(3)
+    expect(aborted).toHaveLength(0)
     scheduler.updatePlaybackPosition('seek', 350)
-    await vi.waitFor(() => expect(batches[3]?.[0]).toBe(70), { timeout: 2_000 })
-  } finally { scheduler.destroy() }
+    expect(aborted).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(349)
+    expect(batches).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(batches[3]?.[0]).toBe(70)
+    expect(starts[3]).toBe(start + 1350)
+  } finally {
+    scheduler.destroy()
+    vi.useRealTimers()
+  }
 })
 
 it('does not deserialize the full stored audio episode when each translated line arrives', async () => {
