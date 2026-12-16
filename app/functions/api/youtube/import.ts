@@ -16,7 +16,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   }
 
   const cache = getEdgeCache(context.env)
-  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v3/${videoId}`)
+  const cacheKey = new Request(`${reqUrl.origin}/__cf_yt_import/v4/${videoId}`)
   if (cache) {
     const hit = await cache.match(cacheKey)
     if (hit) return hit
@@ -39,7 +39,7 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
     let payload = await fetchYoutubeEpisode(videoId, context.request.signal)
     if (!payload.hasCaptions && context.env.BROWSER && !context.request.signal.aborted && payload.captionIssue !== 'no_english') {
       try {
-        const browserPayload = await fetchBrowserYoutubeEpisode(videoId, context.env.BROWSER)
+        const browserPayload = await fetchBrowserYoutubeEpisode(videoId, context.env.BROWSER, payload.duration)
         payload = { ...browserPayload, author: browserPayload.author || payload.author, duration: browserPayload.duration || payload.duration }
       } catch (error) {
         const message = error instanceof Error ? error.message : ''
@@ -47,8 +47,9 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
           : message.includes('未找到英文') ? 'no_english' : 'unavailable'
       }
     }
-    const resp = jsonResp(payload, 200, payload.hasCaptions ? 1800 : 0)
-    if (cache && payload.hasCaptions) context.waitUntil(cache.put(cacheKey, resp.clone()))
+    const cacheable = payload.hasCaptions && !payload.transcriptPartial
+    const resp = jsonResp(payload, 200, cacheable ? 1800 : 0)
+    if (cache && cacheable) context.waitUntil(cache.put(cacheKey, resp.clone()))
     return resp
   } catch (err) {
     return jsonResp({ error: err instanceof Error ? err.message : '解析 YouTube 视频失败' }, 502)
