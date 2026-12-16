@@ -11,6 +11,7 @@ import {
 import type { Grade } from '../lib/srs'
 import { clipUrl, examplesFor, loadWordbook, loadWordbookMap } from '../lib/wordbook'
 import type { BookWord, CardExample } from '../lib/wordbook'
+import { loadEntries } from '../lib/dict'
 import { playClip, prefetchClip, speakWord, stopClip } from '../lib/clips'
 import { loadSettings, recordStudy } from '../lib/storage'
 import { HighlightedSentence } from '../components/ExampleSentence'
@@ -20,6 +21,8 @@ type Phase = 'loading' | 'intro' | 'front' | 'back' | 'learn' | 'known' | 'done'
 interface Prepared {
   example?: CardExample
   url?: string
+  fallbackMeaning?: string
+  fallbackPhonetic?: string
 }
 
 const GRADE_LABEL: Record<number, string> = {
@@ -31,8 +34,9 @@ const GRADE_LABEL: Record<number, string> = {
 
 /**
  * 一轮背词：先复习到期的卡，再学今天的新词。
- * 新词：认识后显示释义并标熟，确认后继续；不认识就看一遍释义和原声，10 分钟后在本轮末尾再考一次。
- * 所有卡片正面自动播放一句真人原声（点击回调里同步起播，满足 iOS 手势限制）。
+ * - 所有 FSRS 写入均先等待落盘成功，再切下一张并更新统计；写入失败保留当前卡允许重试；
+ * - 例句与原声片段异常时降级为纯单词背诵，不阻断复习流程；
+ * - 词条缺失中文释义时自动从本地词典补全。
  */
 export default function Review() {
   const player = usePlayer()
@@ -46,19 +50,42 @@ export default function Review() {
   const [done, setDone] = useState({ reviewed: 0, learned: 0, known: 0 })
   const [error, setError] = useState<string | null>(null)
   const [knownState, setKnownState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+  const [saving, setSaving] = useState(false)
   const prepared = useRef(new Map<string, Prepared>())
-  const pendingWrites = useRef(new Map<string, Promise<CardRecord | undefined>>())
   const counts = useRef({ due: 0, fresh: 0 })
 
-  const prepare = useCallback(async (term: string, record?: CardRecord): Promise<Prepared> => {
+  const prepare = useCallback(async (term: string, record?: CardRecord, bookEntry?: BookWord): Promise<Prepared> => {
     const hit = prepared.current.get(term)
     if (hit) return hit
-    const examples = await examplesFor(term, record?.contexts)
-    // 每次复习换一条例句：按复习次数轮换
-    const example = examples.length ? examples[(record?.reps ?? 0) % examples.length] : undefined
-    const url = example ? await clipUrl(example.slug, example.i, example.start) : undefined
-    if (url) void prefetchClip(url)
-    const value = { example, url }
+    let example: CardExample | undefined
+    let url: string | undefined
+    try {
+      const examples = await examplesFor(term, record?.contexts)
+      example = examples.length ? examples[(record?.reps ?? 0) % examples.length] : undefined
+      if (example) {
+        url = await clipUrl(example.slug, example.i, example.start)
+        if (url) void prefetchClip(url)
+      }
+    } catch {
+      // Degrade gracefully when example or audio clip cannot be loaded
+    }
+
+    let fallbackMeaning: string | undefined
+    let fallbackPhonetic: string | undefined
+    if (!record?.meaning && !bookEntry?.zh) {
+      try {
+        const entries = await loadEntries([term.toLowerCase()])
+        const entry = entries.get(term.toLowerCase())
+        if (entry?.senses?.length) {
+          fallbackMeaning = entry.senses.slice(0, 3).map(s => (s.pos ? `${s.pos} ${s.zh}` : s.zh)).join('；')
+        }
+        if (entry?.ph) fallbackPhonetic = entry.ph
+      } catch {
+        // Optional enrichment never blocks card review
+      }
+    }
+
+    const value: Prepared = { example, url, fallbackMeaning, fallbackPhonetic }
     prepared.current.set(term, value)
     return value
   }, [])
@@ -86,7 +113,7 @@ export default function Review() {
         }
         // 先把前几张卡的例句与音频准备好，"开始"按下时能立刻出声
         const byTerm = new Map(due.map(c => [c.term, c]))
-        await Promise.all(items.slice(0, 3).map(item => prepare(item.term, byTerm.get(item.term))))
+        await Promise.all(items.slice(0, 3).map(item => prepare(item.term, byTerm.get(item.term), map.get(item.term))))
         if (alive) setPhase('intro')
       })
       .catch(loadError => {
@@ -106,18 +133,21 @@ export default function Review() {
   useEffect(() => {
     if (!item) return
     let alive = true
-    const pending = pendingWrites.current.get(item.term)
-    Promise.resolve(pending ?? db.cards.get(item.term)).then(async record => {
+    Promise.resolve(db.cards.get(item.term)).then(async record => {
       if (!alive) return
       setCard(record ?? null)
-      const value = await prepare(item.term, record ?? undefined)
+      const value = await prepare(item.term, record ?? undefined, book.get(item.term))
       if (alive) setCurrent(value)
-    }).catch(loadError => console.error('load card failed', loadError))
+    }).catch(loadError => {
+      console.error('load card failed', loadError)
+    })
     for (const next of queue.slice(pos + 1, pos + 3)) {
-      void db.cards.get(next.term).then(record => prepare(next.term, record ?? undefined))
+      void db.cards.get(next.term)
+        .then(record => prepare(next.term, record ?? undefined, book.get(next.term)))
+        .catch(() => {})
     }
     return () => { alive = false }
-  }, [item, pos, queue, prepare])
+  }, [item, pos, queue, prepare, book])
 
   const play = useCallback((url?: string) => {
     if (!url) return
@@ -125,11 +155,11 @@ export default function Review() {
     playClip(url, () => setPlaying(false)).catch(() => setPlaying(false))
   }, [])
 
-  /** 切到下一张：必须在点击回调里同步调用，才能直接起播下一张的原声 */
   const advance = (nextQueue: Item[]) => {
     stopClip()
     setPlaying(false)
     setKnownState('idle')
+    setError(null)
     const nextPos = pos + 1
     setQueue(nextQueue)
     setPos(nextPos)
@@ -151,8 +181,8 @@ export default function Review() {
   }
 
   const bookWord = item ? book.get(item.term) : undefined
-  const meaning = card?.meaning || bookWord?.zh || ''
-  const phonetic = card?.phonetic || bookWord?.ph || ''
+  const meaning = card?.meaning || bookWord?.zh || current.fallbackMeaning || ''
+  const phonetic = card?.phonetic || bookWord?.ph || current.fallbackPhonetic || ''
 
   const onKnown = async () => {
     if (!item || knownState === 'saving' || knownState === 'saved') return
@@ -170,31 +200,41 @@ export default function Review() {
     }
   }
 
-  const onLearned = () => {
-    if (!item) return
-    // 新词学完按"记得"入队：约 10 分钟后在本轮末尾再考一次
-    const requeued = [...queue, { kind: 'review' as const, term: item.term }]
-    advance(requeued)
-    setDone(d => ({ ...d, learned: d.learned + 1 }))
-    const write = addToReview({ term: item.term, kind: 'word', inBook: true, meaning, phonetic })
-      .then(() => rate(item.term, Rating.Good))
-    pendingWrites.current.set(item.term, write)
-    write.catch(writeError => setError(`保存失败：${writeError instanceof Error ? writeError.message : writeError}`))
-      .finally(() => pendingWrites.current.delete(item.term))
-    recordStudy()
+  const onLearned = async () => {
+    if (!item || saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      await addToReview({ term: item.term, kind: 'word', inBook: true, meaning, phonetic })
+      await rate(item.term, Rating.Good)
+      setDone(d => ({ ...d, learned: d.learned + 1 }))
+      recordStudy()
+      // 新词学完按"记得"入队：约 10 分钟后在本轮末尾再考一次
+      const requeued = [...queue, { kind: 'review' as const, term: item.term }]
+      advance(requeued)
+    } catch (writeError) {
+      setError(`保存失败，请重试：${writeError instanceof Error ? writeError.message : writeError}`)
+    } finally {
+      setSaving(false)
+    }
   }
 
-  const onRate = (grade: Grade) => {
-    if (!item || !card) return
-    const due = previewDue(card)[grade]
-    const again = due - Date.now() < LEARN_AHEAD_MS
-    advance(again ? [...queue, { kind: 'review', term: item.term }] : queue)
-    setDone(d => ({ ...d, reviewed: d.reviewed + 1 }))
-    const write = rate(item.term, grade)
-    pendingWrites.current.set(item.term, write)
-    write.catch(writeError => setError(`保存失败：${writeError instanceof Error ? writeError.message : writeError}`))
-      .finally(() => pendingWrites.current.delete(item.term))
-    recordStudy()
+  const onRate = async (grade: Grade) => {
+    if (!item || !card || saving) return
+    setSaving(true)
+    setError(null)
+    try {
+      const due = previewDue(card)[grade]
+      const again = due - Date.now() < LEARN_AHEAD_MS
+      await rate(item.term, grade)
+      setDone(d => ({ ...d, reviewed: d.reviewed + 1 }))
+      recordStudy()
+      advance(again ? [...queue, { kind: 'review', term: item.term }] : queue)
+    } catch (writeError) {
+      setError(`保存失败，请重试：${writeError instanceof Error ? writeError.message : writeError}`)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const intervals = card && phase === 'back' ? previewDue(card) : null
@@ -296,7 +336,13 @@ export default function Review() {
 
       {item && phase === 'learn' && (
         <footer className="review-actions safe-bottom">
-          <button className="pill-button is-large is-wide" onClick={onLearned}>记住了，下一个</button>
+          <button
+            className="pill-button is-large is-wide"
+            disabled={saving}
+            onClick={() => { void onLearned() }}
+          >
+            {saving ? '保存中…' : '记住了，下一个'}
+          </button>
         </footer>
       )}
 
@@ -304,7 +350,12 @@ export default function Review() {
         <footer className="review-actions safe-bottom">
           <div className="review-buttons four">
             {GRADES.map(grade => (
-              <button key={grade} className={`review-grade grade-${grade}`} onClick={() => onRate(grade)} disabled={!card}>
+              <button
+                key={grade}
+                className={`review-grade grade-${grade}`}
+                onClick={() => { void onRate(grade) }}
+                disabled={!card || saving}
+              >
                 <span>{GRADE_LABEL[grade]}</span>
                 <small>{intervals ? formatInterval(intervals[grade] - Date.now()) : ''}</small>
               </button>

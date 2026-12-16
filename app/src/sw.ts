@@ -19,9 +19,14 @@ registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), {
   denylist: [/^\/api\//, /^\/audio\//, /^\/data\//, /^\/dict\//, /^\/wordbook\//, /^\/examples\//],
 }))
 
-registerRoute(({ url, request }) => request.destination === 'audio' || (
-  url.origin === self.location.origin && /^\/audio\/v1\/(standard|high)\/[a-z0-9_-]+\.(mp3|m4a)$/.test(url.pathname)
-), async ({ request }) => {
+// Never intercept API calls (especially SSE streaming subtitle translation or audio-proxy) in SW caches.
+registerRoute(({ url, request }) => {
+  if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) return false
+  if (request.headers.get('accept')?.includes('text/event-stream')) return false
+  return request.destination === 'audio' || (
+    url.origin === self.location.origin && /^\/audio\/v1\/(standard|high)\/[a-z0-9_-]+\.(mp3|m4a)$/.test(url.pathname)
+  )
+}, async ({ request }) => {
   try {
     const local = await cachedAudioResponse(request)
     if (local) return local

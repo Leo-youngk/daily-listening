@@ -1,12 +1,29 @@
 import type { CfPagesContext } from '../../_lib/cf-ai'
 import { jsonResp, overEdgeRateLimit } from '../../_lib/cf-ai'
-import { parsePodcastTranslationInput, translatePodcastSentences } from '../../_lib/podcast-translation'
+import {
+  createTranslationEventStream,
+  parsePodcastTranslationInput,
+  translatePodcastSentences,
+} from '../../_lib/podcast-translation'
 
-/** Translate an existing transcript without fetching audio or running speech recognition again. */
+/**
+ * POST /api/ai/translate-podcast
+ * Translate an existing transcript without fetching audio or running ASR again.
+ * - `stream: true` (or Accept: text/event-stream): returns real incremental SSE events
+ *   (`start`, `sentence`, `progress`, `retry`, `error`, `done`) as each line completes.
+ * - `stream: false` (default): returns full JSON response for backward compatibility.
+ */
 export const onRequestPost = async (context: CfPagesContext): Promise<Response> => {
   const ip = context.request.headers.get('CF-Connecting-IP') ?? 'unknown'
-  if (await overEdgeRateLimit(ip, 'translate-podcast', 30, 60)) {
-    return jsonResp({ error: '翻译请求过于频繁，请稍后再试' }, 429)
+  if (await overEdgeRateLimit(ip, 'translate-podcast', 60, 60)) {
+    return new Response(JSON.stringify({ error: '翻译请求过于频繁，请稍后再试' }), {
+      status: 429,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Retry-After': '5',
+      },
+    })
   }
   let input: ReturnType<typeof parsePodcastTranslationInput>
   try {
@@ -17,9 +34,20 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   if (input.sentences.length > 96) {
     return jsonResp({ error: '字幕较长，请刷新应用后分组翻译' }, 413)
   }
+
+  const wantsStream = input.stream || context.request.headers.get('accept')?.includes('text/event-stream')
+  if (wantsStream) {
+    return createTranslationEventStream(context.env, input, {
+      signal: context.request.signal,
+      waitUntil: promise => context.waitUntil(promise),
+    })
+  }
+
   try {
     return jsonResp(await translatePodcastSentences(context.env, input.sentences, {
-      title: input.title, includeKeywords: input.includeKeywords, waitUntil: promise => context.waitUntil(promise),
+      title: input.title,
+      includeKeywords: input.includeKeywords,
+      waitUntil: promise => context.waitUntil(promise),
     }))
   } catch {
     return jsonResp({ error: '字幕翻译暂时未完成，请稍后重试' }, 502)

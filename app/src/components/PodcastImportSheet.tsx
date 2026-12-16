@@ -70,8 +70,8 @@ function PodcastThumb({ src, title }: { src: string; title: string }) {
 /**
  * 站内播客发现、YouTube 视频导入与多通道一键导入面板：
  * 1) 播客站内直搜（Apple Podcasts 全球目录）→ 点节目看单集 → 一键导入并播放
- * 2) YouTube 视频链接导入（InnerTube + 自动提取英中双语字幕 + 内嵌同步精听）
- * 3) RSS / 苹果播客 / 音频直链导入（粘贴 YouTube 链接也会自动识别）
+ * 2) YouTube 搜索与链接导入（支持中止、防过期结果覆盖、关闭后不劫持跳转）
+ * 3) RSS / 苹果播客 / 音频直链导入（自动透传官方 <podcast:transcript>）
  * 4) 本地音频文件上传兜底
  */
 export default function PodcastImportSheet({
@@ -102,24 +102,62 @@ export default function PodcastImportSheet({
   const [importedIds, setImportedIds] = useState<Set<string>>(() => new Set())
   const [ytResults, setYtResults] = useState<YoutubeSearchResult[]>([])
   const [ytImportId, setYtImportId] = useState<string | null>(null)
-  const ytRequest = useRef<AbortController | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
   const [playOnImport, setPlayOnImport] = useState(true)
   const [importNote, setImportNote] = useState('')
+
   const fileRef = useRef<HTMLInputElement>(null)
   const searchRequest = useRef<AbortController | null>(null)
   const feedRequest = useRef<AbortController | null>(null)
+  const ytRequest = useRef<AbortController | null>(null)
+  const ytImportRequest = useRef<AbortController | null>(null)
+  const episodeImportRequest = useRef<AbortController | null>(null)
+  const isOpenRef = useRef(open)
+  const composingRef = useRef(false)
 
-  useEffect(() => () => {
+  const abortAllInFlight = () => {
     searchRequest.current?.abort()
     feedRequest.current?.abort()
     ytRequest.current?.abort()
+    ytImportRequest.current?.abort()
+    episodeImportRequest.current?.abort()
+    searchRequest.current = null
+    feedRequest.current = null
+    ytRequest.current = null
+    ytImportRequest.current = null
+    episodeImportRequest.current = null
+  }
+
+  useEffect(() => {
+    isOpenRef.current = open
+    if (!open) {
+      abortAllInFlight()
+      setSearching(false)
+      setLoadingFeed(false)
+      setLoadingYt(false)
+      setYtImportId(null)
+      setImportingYt(false)
+      setImportingId(null)
+    }
+    return () => {
+      isOpenRef.current = false
+      abortAllInFlight()
+    }
   }, [open])
 
   const changeMode = (next: Mode) => {
-    searchRequest.current?.abort(); feedRequest.current?.abort(); ytRequest.current?.abort()
-    setMode(next); setSearching(false); setLoadingFeed(false); setLoadingYt(false)
-    setFeedError(null); setLocalError(null); setYtError(null); setImportNote('')
+    abortAllInFlight()
+    setMode(next)
+    setSearching(false)
+    setLoadingFeed(false)
+    setLoadingYt(false)
+    setYtImportId(null)
+    setImportingYt(false)
+    setImportingId(null)
+    setFeedError(null)
+    setLocalError(null)
+    setYtError(null)
+    setImportNote('')
     setActiveFeed(null)
   }
 
@@ -132,6 +170,16 @@ export default function PodcastImportSheet({
     setResults([])
     setSearchError(null)
     setFeedError(null)
+  }
+
+  const changeYtUrl = (value: string) => {
+    ytRequest.current?.abort()
+    ytRequest.current = null
+    setLoadingYt(false)
+    setYtUrl(value)
+    setYtResults([])
+    setYtPreview(null)
+    setYtError(null)
   }
 
   const runSearch = async (term: string) => {
@@ -151,11 +199,13 @@ export default function PodcastImportSheet({
     setSearchError(null)
     try {
       const list = await searchPodcasts(clean, controller.signal)
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !isOpenRef.current) return
       setResults(list)
       if (!list.length) setSearchError('没有找到匹配的播客，可以尝试其他节目名')
     } catch (err) {
-      if (!controller.signal.aborted) setSearchError(err instanceof Error ? err.message : '搜索失败，请稍后重试')
+      if (!controller.signal.aborted && isOpenRef.current) {
+        setSearchError(err instanceof Error ? err.message : '搜索失败，请稍后重试')
+      }
     } finally {
       if (searchRequest.current === controller) setSearching(false)
     }
@@ -174,51 +224,84 @@ export default function PodcastImportSheet({
     ytRequest.current = controller
     try {
       if (!isYoutubeUrl(clean)) {
-        const results = await searchYoutubeVideos(clean, controller.signal)
-        if (!controller.signal.aborted) {
-          setYtResults(results)
-          if (!results.length) setYtError('没有找到视频，试试节目名、嘉宾名或英文标题')
+        const list = await searchYoutubeVideos(clean, controller.signal)
+        if (!controller.signal.aborted && isOpenRef.current) {
+          setYtResults(list)
+          if (!list.length) setYtError('没有找到视频，试试节目名、嘉宾名或英文标题')
         }
         return
       }
       const data = await fetchYoutubeVideo(clean, controller.signal)
-      if (!controller.signal.aborted) setYtPreview(data)
+      if (!controller.signal.aborted && isOpenRef.current) setYtPreview(data)
     } catch (err) {
-      if (!controller.signal.aborted) setYtError(err instanceof Error ? err.message : 'YouTube 搜索或解析失败，请重试')
+      if (!controller.signal.aborted && isOpenRef.current) {
+        setYtError(err instanceof Error ? err.message : 'YouTube 搜索或解析失败，请重试')
+      }
     } finally {
       if (ytRequest.current === controller) setLoadingYt(false)
     }
   }
 
+  const cancelYoutubeImport = () => {
+    ytImportRequest.current?.abort()
+    ytImportRequest.current = null
+    setYtImportId(null)
+  }
+
   const importYoutubeSearchResult = async (result: YoutubeSearchResult) => {
     if (ytImportId) return
+    ytImportRequest.current?.abort()
+    const controller = new AbortController()
+    ytImportRequest.current = controller
     setYtImportId(result.videoId)
     setYtError(null)
     try {
-      const video = await fetchYoutubeVideo(result.url)
+      const video = await fetchYoutubeVideo(result.url, controller.signal)
+      if (controller.signal.aborted || !isOpenRef.current) return
       const saved = await importYoutubeEpisode(video)
+      if (controller.signal.aborted || !isOpenRef.current) return
       setImportedIds(prev => new Set(prev).add(video.videoId))
-      if (playOnImport) { onClose(); navigate(`/talk/${encodeURIComponent(saved.slug)}`) }
-      else setImportNote(`已导入 ${saved.title}`)
+      if (playOnImport) {
+        onClose()
+        navigate(`/talk/${encodeURIComponent(saved.slug)}`)
+      } else {
+        setImportNote(`已导入 ${saved.title}`)
+      }
     } catch (error) {
-      setYtError(error instanceof Error ? error.message : '导入失败，请重试')
-    } finally { setYtImportId(null) }
+      if (!controller.signal.aborted && isOpenRef.current) {
+        setYtError(error instanceof Error ? error.message : '导入失败，请重试')
+      }
+    } finally {
+      if (ytImportRequest.current === controller) {
+        ytImportRequest.current = null
+        setYtImportId(null)
+      }
+    }
   }
 
   const onConfirmYoutubeImport = async (openPlayer: boolean) => {
-    if (!ytPreview) return
+    if (!ytPreview || importingYt) return
+    ytImportRequest.current?.abort()
+    const controller = new AbortController()
+    ytImportRequest.current = controller
     setImportingYt(true)
     try {
       const saved = await importYoutubeEpisode(ytPreview)
+      if (controller.signal.aborted || !isOpenRef.current) return
       if (!openPlayer) setImportNote(`已导入 ${saved.title}`)
       if (openPlayer) {
         onClose()
         navigate(`/talk/${encodeURIComponent(saved.slug)}`)
       }
     } catch (err) {
-      setYtError(err instanceof Error ? err.message : '导入 YouTube 视频失败')
+      if (!controller.signal.aborted && isOpenRef.current) {
+        setYtError(err instanceof Error ? err.message : '导入 YouTube 视频失败')
+      }
     } finally {
-      setImportingYt(false)
+      if (ytImportRequest.current === controller) {
+        ytImportRequest.current = null
+        setImportingYt(false)
+      }
     }
   }
 
@@ -238,17 +321,22 @@ export default function PodcastImportSheet({
     setFeedError(null)
     try {
       const feed = await fetchPodcastFeed(clean, controller.signal)
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !isOpenRef.current) return
       setActiveFeed(feed)
     } catch (err) {
-      if (!controller.signal.aborted) setFeedError(err instanceof Error ? err.message : '无法读取该播客源，请重试')
+      if (!controller.signal.aborted && isOpenRef.current) {
+        setFeedError(err instanceof Error ? err.message : '无法读取该播客源，请重试')
+      }
     } finally {
       if (feedRequest.current === controller) setLoadingFeed(false)
     }
   }
 
   const onImportEpisode = async (ep: PodcastFeedEpisode, openPlayer: boolean) => {
-    if (!activeFeed) return
+    if (!activeFeed || importingId) return
+    episodeImportRequest.current?.abort()
+    const controller = new AbortController()
+    episodeImportRequest.current = controller
     setImportingId(ep.id)
     try {
       const saved = await importRemoteEpisode({
@@ -260,8 +348,10 @@ export default function PodcastImportSheet({
         cover: ep.cover || activeFeed.show.artwork,
         audioUrl: ep.audioUrl,
         feedUrl: activeFeed.show.feedUrl,
+        transcriptUrl: ep.transcriptUrl,
         description: ep.description,
       })
+      if (controller.signal.aborted || !isOpenRef.current) return
       setImportedIds(prev => new Set(prev).add(ep.id))
       if (!openPlayer) setImportNote(`已导入 ${saved.title}`)
       if (openPlayer) {
@@ -269,9 +359,14 @@ export default function PodcastImportSheet({
         navigate(`/talk/${encodeURIComponent(saved.slug)}`)
       }
     } catch (err) {
-      setFeedError(err instanceof Error ? err.message : '导入失败，请重试')
+      if (!controller.signal.aborted && isOpenRef.current) {
+        setFeedError(err instanceof Error ? err.message : '导入失败，请重试')
+      }
     } finally {
-      setImportingId(null)
+      if (episodeImportRequest.current === controller) {
+        episodeImportRequest.current = null
+        setImportingId(null)
+      }
     }
   }
 
@@ -280,17 +375,22 @@ export default function PodcastImportSheet({
     setLocalError(null)
     try {
       const saved = await importLocalAudioEpisode(files[0])
-      if (playOnImport) { onClose(); navigate(`/talk/${encodeURIComponent(saved.slug)}`) }
-      else setImportNote(`已导入 ${saved.title}`)
+      if (!isOpenRef.current) return
+      if (playOnImport) {
+        onClose()
+        navigate(`/talk/${encodeURIComponent(saved.slug)}`)
+      } else {
+        setImportNote(`已导入 ${saved.title}`)
+      }
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : '本地音频导入失败')
+      if (isOpenRef.current) setLocalError(err instanceof Error ? err.message : '本地音频导入失败')
     } finally {
       if (fileRef.current) fileRef.current.value = ''
     }
   }
 
   return (
-    <Sheet open={open} onOpenChange={v => { if (!v) onClose() }}>
+    <Sheet open={open} onOpenChange={v => { if (!v) { abortAllInFlight(); onClose() } }}>
       <SheetContent side="bottom" className="app-sheet podcast-import-sheet">
         <div className="app-sheet-body no-scrollbar vertical-scroll">
           <div className="quiet-sheet-head">
@@ -322,13 +422,19 @@ export default function PodcastImportSheet({
             <div className="pod-section">
               <form
                 className="pod-search-form"
-                onSubmit={e => { e.preventDefault(); void runSearch(query) }}
+                onSubmit={e => {
+                  e.preventDefault()
+                  if (composingRef.current) return
+                  void runSearch(query)
+                }}
               >
                 <label className="ios-searchbar-field flex-1">
                   <SearchIcon className="ios-searchbar-icon" aria-hidden />
                   <input
                     type="search"
                     value={query}
+                    onCompositionStart={() => { composingRef.current = true }}
+                    onCompositionEnd={() => { composingRef.current = false }}
                     onChange={e => changeQuery(e.target.value)}
                     placeholder="搜播客，或粘贴链接"
                     aria-label="搜索播客节目"
@@ -372,7 +478,6 @@ export default function PodcastImportSheet({
                             {show.episodeCount > 0 && <><span>·</span><span className="tabular-nums">{show.episodeCount} 期</span></>}
                           </p>
                         </div>
-
                       </button>
                     </li>
                   ))}
@@ -381,22 +486,29 @@ export default function PodcastImportSheet({
             </div>
           )}
 
-          {/* 2. YouTube 视频链接导入（支持自动抓英中双语字幕 + 同步精听） */}
+          {/* 2. YouTube 视频搜索与导入 */}
           {mode === 'youtube' && (
             <div className="pod-section">
               <form
                 className="pod-link-form-stack"
-                onSubmit={e => { e.preventDefault(); void runYoutubeFetch(ytUrl) }}
+                onSubmit={e => {
+                  e.preventDefault()
+                  if (composingRef.current) return
+                  void runYoutubeFetch(ytUrl)
+                }}
               >
                 <label className="ios-searchbar-field w-full">
                   <VideoIcon className="ios-searchbar-icon text-[#FF0033]" aria-hidden />
                   <input
                     type="search"
                     value={ytUrl}
-                    onChange={e => setYtUrl(e.target.value)}
+                    onCompositionStart={() => { composingRef.current = true }}
+                    onCompositionEnd={() => { composingRef.current = false }}
+                    onChange={e => changeYtUrl(e.target.value)}
                     placeholder="搜索视频、节目、嘉宾，也可粘贴链接"
                     aria-label="搜索 YouTube 视频"
                     onPaste={e => { const value = e.clipboardData.getData('text').trim(); if (isYoutubeUrl(value)) { e.preventDefault(); void runYoutubeFetch(value) } }}
+                    enterKeyHint="search"
                   />
                 </label>
                 <button
@@ -417,12 +529,22 @@ export default function PodcastImportSheet({
                 } catch { setYtError('暂时无法读取剪贴板，请在搜索框粘贴链接或输入关键词') }
               }}>读取剪贴板链接</button>
 
-              {ytError && <p className="pod-err mt-3">{ytError}</p>}
+              {ytError && <p role="alert" className="pod-err mt-3">{ytError}</p>}
 
               {loadingYt && (
                 <div className="pod-loading">
                   <Loader2Icon className="w-5 h-5 animate-spin text-[var(--primary)]" />
-                  <span>{isYoutubeUrl(ytUrl) ? '正在获取视频信息与字幕…' : '正在搜索 YouTube 视频…'}</span>
+                  <span>{isYoutubeUrl(ytUrl) ? '正在获取视频信息与英文字幕…' : '正在搜索 YouTube 视频…'}</span>
+                </div>
+              )}
+
+              {ytImportId && (
+                <div role="status" className="pod-loading justify-between">
+                  <span className="flex items-center gap-2">
+                    <Loader2Icon className="w-4 h-4 animate-spin text-[var(--primary)]" />
+                    正在提取英文字幕并导入…
+                  </span>
+                  <button type="button" className="row-button" onClick={cancelYoutubeImport}>取消</button>
                 </div>
               )}
 
@@ -451,7 +573,7 @@ export default function PodcastImportSheet({
                     {ytPreview.duration > 0 && ` · ${fmtDuration(ytPreview.duration)}`}
                     {' · '}
                     {ytPreview.hasCaptions
-                      ? `已提取 ${ytPreview.sentences.length} 句${ytPreview.sentences.every(s => s.zh) ? '双语' : '英文'}字幕`
+                      ? `已提取 ${ytPreview.sentences.length} 句英文字幕（导入后自动生成中文）`
                       : '暂未获取到字幕，导入后可重试获取'}
                   </p>
                   <button
@@ -494,7 +616,7 @@ export default function PodcastImportSheet({
                   {loadingFeed ? '正在解析链接…' : '解析并加载单集'}
                 </button>
               </form>
-              {feedError && <p className="pod-err mt-3">{feedError}</p>}
+              {feedError && <p role="alert" className="pod-err mt-3">{feedError}</p>}
 
             </div>
           )}
@@ -522,7 +644,7 @@ export default function PodcastImportSheet({
                 </div>
               </div>
 
-              {feedError && <p className="pod-err mb-2">{feedError}</p>}
+              {feedError && <p role="alert" className="pod-err mb-2">{feedError}</p>}
 
               <ul className="pod-ep-list">
                 {activeFeed.episodes.map(ep => {
@@ -533,7 +655,12 @@ export default function PodcastImportSheet({
                       <button type="button" className="pod-ep-row quiet-result" disabled={busy} onClick={() => { void onImportEpisode(ep, playOnImport) }} aria-label={`${imported ? '打开' : playOnImport ? '导入并听' : '仅导入'} ${ep.title}`}>
                         <div className="min-w-0 flex-1">
                           <p className="pod-ep-title">{ep.title}</p>
-                          <p className="pod-ep-meta">{ep.date}{ep.duration > 0 ? ` · ${fmtDuration(ep.duration)}` : ''}{imported ? ' · 已导入' : ''}</p>
+                          <p className="pod-ep-meta">
+                            {ep.date}
+                            {ep.duration > 0 ? ` · ${fmtDuration(ep.duration)}` : ''}
+                            {ep.transcriptUrl ? ' · 官方文稿' : ''}
+                            {imported ? ' · 已导入' : ''}
+                          </p>
                         </div>
                         {busy && <Loader2Icon className="spin" aria-hidden />}
                       </button>

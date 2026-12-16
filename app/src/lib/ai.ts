@@ -3,6 +3,7 @@
  * 所有模型请求均经由同源服务端转发，客户端不接触服务端密钥。
  */
 import { MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './podcast-audio'
+import { mergeTranscriptSegments, segmentAudioBlob } from './audio-segmenter'
 import { db } from './db'
 import type { SentenceClauseNote } from './db'
 import type { Keyword, Sentence } from './types'
@@ -239,7 +240,7 @@ export async function translatePodcastTranscript(
       const index = next++
       const group = groups[index]
       signal?.throwIfAborted()
-      const key = await contentCacheKey('podcast-zh-v2', {title:req.title, sentences:group.map(({i,en})=>({i,en}))})
+      const key = await contentCacheKey('podcast-zh-v2', { title: req.title, sentences: group.map(({ i, en }) => ({ i, en })) })
       let data = await getCached<BatchResult>(key)
       for (let attempt = 0; !data && attempt < 2; attempt++) {
         let retryable = true
@@ -272,47 +273,193 @@ export async function translatePodcastTranscript(
       }
     }
   }
-  const results = await Promise.allSettled(Array.from({length:Math.min(3,groups.length)},()=>worker().catch(error=>{stopped=true;throw error})))
+  const results = await Promise.allSettled(Array.from({ length: Math.min(3, groups.length) }, () => worker().catch(error => { stopped = true; throw error })))
   await progress
   const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
   if (failure) throw failure.reason
   return snapshot()
 }
 
-/** 外部播客音频 AI 自动转写与双语对齐 */
-export async function transcribePodcastEpisode(
-  req: { audioUrl?: string; audioBlob?: Blob; mimeType?: string; title: string; duration?: number },
-  signal?: AbortSignal,
-): Promise<{ sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }> {
-  let audioBase64: string | undefined
-  let mimeType = req.mimeType
-  if (req.audioBlob) {
-    if (req.audioBlob.size > MAX_TRANSCRIPTION_AUDIO_BYTES) throw new Error(TRANSCRIPTION_AUDIO_LIMIT_MESSAGE)
-    mimeType = mimeType || req.audioBlob.type || 'audio/mpeg'
-    audioBase64 = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result ?? ''))
-      reader.onerror = () => reject(new Error('本地音频读取失败'))
-      reader.readAsDataURL(req.audioBlob!)
-    })
-  }
+export interface TranscribePodcastRequest {
+  audioUrl?: string
+  audioBlob?: Blob
+  mimeType?: string
+  title: string
+  duration?: number
+  transcriptUrl?: string
+  resumeFromSec?: number
+  existingSentences?: Sentence[]
+}
 
+export interface TranscribePodcastResponse {
+  sentences: Sentence[]
+  keywords: Keyword[]
+  partialClip?: boolean
+  timestampsUnaligned?: boolean
+  coveredSec?: number
+  nextByteOffset?: number
+  source?: 'official' | 'asr'
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(new Error('本地音频读取失败'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+async function postTranscribeChunk(
+  payload: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<TranscribePodcastResponse> {
   const res = await fetch('/api/ai/transcribe-podcast', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      audioUrl: req.audioUrl,
-      audioBase64,
-      mimeType,
-      title: req.title,
-      duration: req.duration,
-    }),
+    body: JSON.stringify(payload),
     signal,
   })
-
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string }
     throw new Error(err.error || 'AI 字幕生成失败，请稍后重试')
   }
-  return res.json() as Promise<{ sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }>
+  return res.json() as Promise<TranscribePodcastResponse>
+}
+
+/**
+ * 外部播客音频英文字幕获取与长音频分段转写：
+ * - 始终传入 skipTranslation=true，英文字幕立刻落盘，中文翻译交由 TranslationScheduler 异步流式接管；
+ * - 优先拉取 RSS 官方 <podcast:transcript>；
+ * - 本地大音频通过 AudioContext 解码并分段为 16kHz 单声道 WAV 逐段识别、断点保存；
+ * - 远程 MP3 支持按段继续识别并累加全局时间偏移，遇到非 MP3 容器或配额限制时诚实返回 partialClip。
+ */
+export async function transcribePodcastEpisode(
+  req: TranscribePodcastRequest,
+  signal?: AbortSignal,
+  onProgress?: (partial: TranscribePodcastResponse) => Promise<void> | void,
+): Promise<TranscribePodcastResponse> {
+  signal?.throwIfAborted()
+
+  // 1) Local audio blob: segment safely if large so 60-120 min files never hit the 14 MiB Worker cap
+  if (req.audioBlob) {
+    const shouldSegment = req.audioBlob.size > MAX_TRANSCRIPTION_AUDIO_BYTES * 0.7 || (req.resumeFromSec ?? 0) > 0
+    if (shouldSegment) {
+      const segmented = await segmentAudioBlob(req.audioBlob, { resumeFromSec: req.resumeFromSec })
+      if (segmented && segmented.chunks.length > 0) {
+        let mergedSentences: Sentence[] = req.existingSentences ? [...req.existingSentences] : []
+        let timestampsUnaligned = false
+        let coveredSec = req.resumeFromSec ?? 0
+
+        for (let idx = 0; idx < segmented.chunks.length; idx++) {
+          signal?.throwIfAborted()
+          const chunk = segmented.chunks[idx]
+          const audioBase64 = await readBlobAsDataUrl(chunk.blob)
+          const part = await postTranscribeChunk({
+            audioBase64,
+            mimeType: chunk.mimeType,
+            title: req.title,
+            duration: req.duration,
+            timeOffset: chunk.startSec,
+            skipTranslation: true,
+          }, signal)
+
+          mergedSentences = mergeTranscriptSegments(mergedSentences, part.sentences)
+          timestampsUnaligned = timestampsUnaligned || Boolean(part.timestampsUnaligned)
+          coveredSec = Math.max(coveredSec, part.coveredSec ?? chunk.endSec)
+          const hasMore = idx < segmented.chunks.length - 1
+          const progressResult: TranscribePodcastResponse = {
+            sentences: mergedSentences,
+            keywords: [],
+            partialClip: hasMore,
+            timestampsUnaligned,
+            coveredSec,
+            source: 'asr',
+          }
+          if (onProgress) await onProgress(progressResult)
+        }
+
+        return {
+          sentences: mergedSentences,
+          keywords: [],
+          partialClip: false,
+          timestampsUnaligned,
+          coveredSec,
+          source: 'asr',
+        }
+      }
+    }
+
+    if (req.audioBlob.size > MAX_TRANSCRIPTION_AUDIO_BYTES) {
+      throw new Error(TRANSCRIPTION_AUDIO_LIMIT_MESSAGE)
+    }
+    const audioBase64 = await readBlobAsDataUrl(req.audioBlob)
+    const result = await postTranscribeChunk({
+      audioBase64,
+      mimeType: req.mimeType || req.audioBlob.type || 'audio/mpeg',
+      title: req.title,
+      duration: req.duration,
+      skipTranslation: true,
+    }, signal)
+    return {
+      ...result,
+      sentences: mergeTranscriptSegments(req.existingSentences ?? [], result.sentences),
+    }
+  }
+
+  // 2) Remote audio URL (tries official RSS transcriptUrl first inside the endpoint, then Whisper ASR)
+  let mergedSentences: Sentence[] = req.existingSentences ? [...req.existingSentences] : []
+  let coveredSec = req.resumeFromSec ?? 0
+  let byteOffset = 0
+  let timestampsUnaligned = false
+  let partialClip = false
+  let source: 'official' | 'asr' | undefined
+
+  // Cap sequential remote chunks per user invocation to avoid hitting edge rate limits unexpectedly
+  const MAX_REMOTE_CHUNKS_PER_RUN = 4
+  for (let chunkIdx = 0; chunkIdx < MAX_REMOTE_CHUNKS_PER_RUN; chunkIdx++) {
+    signal?.throwIfAborted()
+    const part = await postTranscribeChunk({
+      audioUrl: req.audioUrl,
+      transcriptUrl: chunkIdx === 0 && coveredSec === 0 ? req.transcriptUrl : undefined,
+      title: req.title,
+      duration: req.duration,
+      timeOffset: coveredSec,
+      byteOffset,
+      skipTranslation: true,
+    }, signal)
+
+    source = part.source ?? source
+    mergedSentences = mergeTranscriptSegments(mergedSentences, part.sentences)
+    timestampsUnaligned = timestampsUnaligned || Boolean(part.timestampsUnaligned)
+    if (part.coveredSec && part.coveredSec > coveredSec) {
+      coveredSec = part.coveredSec
+    }
+    partialClip = Boolean(part.partialClip)
+
+    const snapshot: TranscribePodcastResponse = {
+      sentences: mergedSentences,
+      keywords: part.keywords ?? [],
+      partialClip,
+      timestampsUnaligned,
+      coveredSec,
+      nextByteOffset: part.nextByteOffset,
+      source,
+    }
+    if (onProgress) await onProgress(snapshot)
+
+    if (!partialClip || !part.nextByteOffset || part.source === 'official') {
+      return snapshot
+    }
+    byteOffset = part.nextByteOffset
+  }
+
+  return {
+    sentences: mergedSentences,
+    keywords: [],
+    partialClip,
+    timestampsUnaligned,
+    coveredSec,
+    source,
+  }
 }

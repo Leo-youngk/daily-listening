@@ -13,7 +13,6 @@
     "typecheck": "npm run typecheck --workspace=app",
     "test": "npm run test --workspace=app",
     "preview": "NODE_ENV=production node --import tsx server.ts",
-    "predev": "python scripts/build_lexicon.py",
     "benchmark": "node --import tsx scripts/benchmarks/core.ts",
     "test:properties": "npm run test --workspace=app -- -t 'P[0-9]+ '"
   },

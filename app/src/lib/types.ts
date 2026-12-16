@@ -50,6 +50,8 @@ export interface ManifestItem {
   /** 外部播客是否已生成双语字幕 */
   hasTranscript?: boolean
   transcriptPartial?: boolean
+  /** ASR 未返回真实时间戳时标记为未对齐字幕，绝不伪造 4 秒时间轴 */
+  timestampsUnaligned?: boolean
   /** 导入的 YouTube 11 位视频 ID */
   youtubeId?: string
 }

@@ -1,22 +1,32 @@
 import type { CfEnv } from './cf-ai.ts'
+import { DEFAULT_LING_MODEL, resolveTranslationProviderConfig } from './translation-provider.ts'
 
-// Public provider settings are built in. The credential only comes from a server secret.
-export const LING_MODEL = 'Ling-3.1-flash'
-const LING_ENDPOINT = 'https://api.ant-ling.com/v1/chat/completions'
+// Public provider settings have defaults and can be overridden by server env vars.
+export const LING_MODEL = DEFAULT_LING_MODEL
 
 export async function generateLingTranslation(
-  env: Pick<CfEnv, 'LING_API_KEY'>,
+  env: Pick<
+    CfEnv,
+    'LING_API_KEY' | 'TRANSLATION_API_KEY' | 'TRANSLATION_API_BASE_URL' | 'TRANSLATION_MODEL' | 'TRANSLATION_TIMEOUT_MS'
+  >,
   systemPrompt: string,
   userPrompt: string,
+  signal?: AbortSignal,
 ): Promise<string> {
-  if (!env.LING_API_KEY) return ''
+  const config = resolveTranslationProviderConfig(env)
+  if (!config.apiKey) return ''
+  const endpoint = config.baseUrl.endsWith('/chat/completions')
+    ? config.baseUrl
+    : `${config.baseUrl}/chat/completions`
+  const timeout = AbortSignal.timeout(Math.max(config.timeoutMs, 75_000))
+  const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
   try {
-    const response = await fetch(LING_ENDPOINT, {
+    const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.LING_API_KEY}` },
-      signal: AbortSignal.timeout(75_000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
+      signal: combinedSignal,
       body: JSON.stringify({
-        model: LING_MODEL,
+        model: config.model,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },

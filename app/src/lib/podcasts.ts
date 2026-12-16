@@ -3,7 +3,19 @@
  * 所有外部音频均通过同源 /api/podcasts/audio-proxy 流式转发，彻底规避浏览器 CORS 限制并支持 Range 拖动。
  */
 import { db, notifyCustomEpisodes } from './db'
-import type { CustomEpisodeRecord } from './db'
+import type { CustomEpisodeRecord, SubtitleTranslationRecord } from './db'
+import { loadSettings } from './storage'
+import { translationScheduler } from './translation-scheduler'
+import {
+  computeSourceRevision,
+  DEFAULT_TARGET_LANG,
+  deleteEpisodeTranslations,
+  hashSourceText,
+  hydrateEpisodeTranslations,
+  isEpisodeTombstoned,
+  isValidTranslationText,
+  unmarkEpisodeDeleted,
+} from './translation-store'
 import type { Keyword, ManifestItem, Sentence, TalkData } from './types'
 
 export type { PodcastSearchResult } from './podcast-directory'
@@ -18,6 +30,7 @@ export interface PodcastFeedEpisode {
   audioUrl: string
   cover: string
   description: string
+  transcriptUrl?: string
 }
 
 export interface PodcastFeedResult {
@@ -41,6 +54,17 @@ export interface YoutubeImportResult {
   audioUrl: string
   sentences: Sentence[]
   hasCaptions: boolean
+}
+
+export type YoutubeSearchFailureCode = 'no_results' | 'rate_limited' | 'network_error' | 'parse_error' | 'invalid_query'
+
+export class YoutubeSearchClientError extends Error {
+  readonly code: YoutubeSearchFailureCode
+  constructor(code: YoutubeSearchFailureCode, message: string) {
+    super(message)
+    this.name = 'YoutubeSearchClientError'
+    this.code = code
+  }
 }
 
 const blobUrlCache = new Map<string, string>()
@@ -105,8 +129,10 @@ export type { YoutubeSearchResult } from '../../functions/_lib/youtube-search'
 export async function searchYoutubeVideos(query: string, signal?: AbortSignal) {
   const response = await fetch(`/api/youtube/search?q=${encodeURIComponent(query.trim())}`, { signal })
   if (!response.ok) {
-    const data = await response.json().catch(() => ({})) as { error?: string }
-    throw new Error(data.error || 'YouTube 搜索失败，请重试')
+    const data = await response.json().catch(() => ({})) as { error?: string; code?: YoutubeSearchFailureCode }
+    const code: YoutubeSearchFailureCode = data.code
+      ?? (response.status === 429 ? 'rate_limited' : response.status === 400 ? 'invalid_query' : 'network_error')
+    throw new YoutubeSearchClientError(code, data.error || 'YouTube 搜索失败，请重试')
   }
   const data = await response.json() as { results?: import('../../functions/_lib/youtube-search').YoutubeSearchResult[] }
   return data.results ?? []
@@ -158,6 +184,7 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
     originalAudioUrl: ep.audioUrl || undefined,
     hasTranscript: ep.sentences.length > 0,
     transcriptPartial: ep.transcriptPartial,
+    timestampsUnaligned: ep.timestampsUnaligned,
     youtubeId: ep.youtubeId,
   }
 }
@@ -175,24 +202,89 @@ export async function loadCustomEpisodeTalk(slug: string): Promise<TalkData | nu
   const ep = await db.customEpisodes.get(slug)
   if (!ep) return null
   const manifestItem = customEpisodeToManifestItem(ep)
+  let sentences = ep.sentences
+  if (sentences.length) {
+    try {
+      const { translations } = await hydrateEpisodeTranslations(slug, sentences)
+      if (translations.size) {
+        sentences = sentences.map(sentence => {
+          const cached = translations.get(sentence.i)
+          return cached && cached !== sentence.zh ? { ...sentence, zh: cached } : sentence
+        })
+      }
+    } catch {
+      // Never block opening the episode if IndexedDB translation lookup fails
+    }
+  }
   return {
     ...manifestItem,
-    sentences: ep.sentences,
+    sentences,
     keywords: ep.keywords,
     lemmas: {},
     sourceUrl: ep.feedUrl,
   }
 }
 
+function triggerAutoTranslationIfReady(record: CustomEpisodeRecord) {
+  if (!record.sentences.length) return
+  let hideZh = false
+  try {
+    hideZh = loadSettings().hideZh
+  } catch {
+    hideZh = false
+  }
+  if (hideZh) return
+  if (!record.sentences.some(sentence => !isValidTranslationText(sentence.zh))) return
+  translationScheduler.ensureEpisode({
+    episodeId: record.slug,
+    title: record.title,
+    sentences: record.sentences,
+    currentTime: 0,
+    playbackRate: 1,
+    hideZh: false,
+    cacheable: Boolean(record.youtubeId || record.audioUrl),
+    isCustom: true,
+  })
+}
+
 export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<CustomEpisodeRecord> {
   const now = Date.now()
   const slug = `yt_${video.videoId}`
+  unmarkEpisodeDeleted(slug)
   const existing = await db.customEpisodes.get(slug)
-  const translated = new Map<string, string>()
+  const translatedByKey = new Map<string, string>()
+  const translatedByHash = new Map<string, string>()
   for (const sentence of existing?.sentences ?? []) {
-    const key = JSON.stringify([sentence.start, sentence.en])
-    if (sentence.zh?.trim() && !translated.has(key)) translated.set(key, sentence.zh)
+    if (isValidTranslationText(sentence.zh)) {
+      const key = JSON.stringify([sentence.start, sentence.en])
+      if (!translatedByKey.has(key)) translatedByKey.set(key, sentence.zh.trim())
+      const h = hashSourceText(sentence.en)
+      if (!translatedByHash.has(h)) translatedByHash.set(h, sentence.zh.trim())
+    }
   }
+
+  let hydrated = new Map<number, string>()
+  if (video.sentences.length) {
+    try {
+      const res = await hydrateEpisodeTranslations(slug, video.sentences)
+      hydrated = res.translations
+    } catch {
+      hydrated = new Map()
+    }
+  }
+
+  const mergedSentences = video.sentences.length
+    ? video.sentences.map(sentence => {
+      const zh = isValidTranslationText(sentence.zh)
+        ? sentence.zh.trim()
+        : hydrated.get(sentence.i)
+          || translatedByKey.get(JSON.stringify([sentence.start, sentence.en]))
+          || translatedByHash.get(hashSourceText(sentence.en))
+          || ''
+      return { ...sentence, zh }
+    })
+    : (existing?.sentences ?? [])
+
   const record: CustomEpisodeRecord = {
     slug,
     title: video.title.trim() || `YouTube (${video.videoId})`,
@@ -204,17 +296,16 @@ export async function importYoutubeEpisode(video: YoutubeImportResult): Promise<
     audioUrl: video.audioUrl || '',
     youtubeId: video.videoId,
     feedUrl: video.sourceUrl,
-    sentences: video.sentences.length ? video.sentences.map(sentence => ({
-      ...sentence,
-      zh: sentence.zh?.trim() ? sentence.zh : translated.get(JSON.stringify([sentence.start, sentence.en])) || '',
-    })) : (existing?.sentences ?? []),
+    sentences: mergedSentences,
     keywords: existing?.keywords ?? [],
     transcriptPartial: video.sentences.length ? undefined : existing?.transcriptPartial,
+    sourceRevision: computeSourceRevision(mergedSentences),
     addedAt: existing?.addedAt ?? now,
     updatedAt: now,
   }
   await db.customEpisodes.put(record)
   notifyCustomEpisodes()
+  triggerAutoTranslationIfReady(record)
   return record
 }
 
@@ -236,15 +327,25 @@ export async function importRemoteEpisode(input: {
   cover?: string
   audioUrl: string
   feedUrl?: string
+  transcriptUrl?: string
   description?: string
 }): Promise<CustomEpisodeRecord> {
   const now = Date.now()
   // Deduplicate by exact audioUrl if already imported
   const all = await db.customEpisodes.toArray()
   const existing = all.find(item => item.audioUrl && item.audioUrl === input.audioUrl)
-  if (existing) return existing
+  if (existing) {
+    if (input.transcriptUrl && !existing.transcriptUrl) {
+      const updated = { ...existing, transcriptUrl: input.transcriptUrl, updatedAt: now }
+      await db.customEpisodes.put(updated)
+      notifyCustomEpisodes()
+      return updated
+    }
+    return existing
+  }
 
   const slug = `custom_${now}_${Math.random().toString(36).slice(2, 6)}`
+  unmarkEpisodeDeleted(slug)
   const record: CustomEpisodeRecord = {
     slug,
     title: input.title.trim() || 'Imported Episode',
@@ -255,6 +356,7 @@ export async function importRemoteEpisode(input: {
     cover: input.cover || '',
     audioUrl: input.audioUrl.trim(),
     feedUrl: input.feedUrl,
+    transcriptUrl: input.transcriptUrl,
     description: input.description,
     sentences: [],
     keywords: [],
@@ -270,6 +372,7 @@ export async function importLocalAudioEpisode(file: File): Promise<CustomEpisode
   const now = Date.now()
   const title = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || '本地音频'
   const slug = `local_${now}_${Math.random().toString(36).slice(2, 6)}`
+  unmarkEpisodeDeleted(slug)
   const record: CustomEpisodeRecord = {
     slug,
     title,
@@ -291,32 +394,119 @@ export async function importLocalAudioEpisode(file: File): Promise<CustomEpisode
   return record
 }
 
+export interface SaveTranscriptExtra {
+  timestampsUnaligned?: boolean
+  asrCoveredSec?: number
+}
+
+/**
+ * Atomically merge transcript updates inside a Dexie transaction without clobbering
+ * newer per-sentence translations, localAudioBlob, or resurrecting deleted episodes.
+ */
 export async function saveCustomEpisodeTranscript(
   slug: string,
   sentences: Sentence[],
   keywords: Keyword[],
   transcriptPartial?: boolean,
+  extra?: SaveTranscriptExtra,
 ): Promise<void> {
-  const existing = await db.customEpisodes.get(slug)
-  if (!existing) return
-  const lastEnd = sentences.length ? sentences[sentences.length - 1].end : existing.duration
-  await db.customEpisodes.put({
-    ...existing,
-    duration: existing.duration > 0 ? existing.duration : Math.round(lastEnd),
-    sentences,
-    keywords,
-    transcriptPartial,
-    updatedAt: Date.now(),
+  if (isEpisodeTombstoned(slug)) return
+  let savedRecord: CustomEpisodeRecord | null = null
+
+  await db.transaction('rw', [db.customEpisodes, db.subtitleTranslations], async () => {
+    if (isEpisodeTombstoned(slug)) return
+    const existing = await db.customEpisodes.get(slug)
+    if (!existing) return
+
+    const existingRows = await db.subtitleTranslations
+      .where('[episodeId+targetLanguage]')
+      .equals([slug, DEFAULT_TARGET_LANG])
+      .toArray()
+
+    const byId = new Map<number, SubtitleTranslationRecord>()
+    const byHash = new Map<string, SubtitleTranslationRecord>()
+    for (const row of existingRows) {
+      if (!isValidTranslationText(row.translation)) continue
+      byId.set(row.sentenceId, row)
+      const prev = byHash.get(row.sourceTextHash)
+      if (!prev || row.updatedAt >= prev.updatedAt) byHash.set(row.sourceTextHash, row)
+    }
+
+    const existingZhByHash = new Map<string, string>()
+    for (const old of existing.sentences) {
+      if (isValidTranslationText(old.zh)) {
+        existingZhByHash.set(hashSourceText(old.en), old.zh.trim())
+      }
+    }
+
+    const now = Date.now()
+    const sourceRevision = computeSourceRevision(sentences)
+    const toPutTranslations: SubtitleTranslationRecord[] = []
+
+    const mergedSentences = sentences.map(sentence => {
+      const hash = hashSourceText(sentence.en)
+      const directRow = byId.get(sentence.i)
+      const matchedRow = (directRow && directRow.sourceTextHash === hash) ? directRow : byHash.get(hash)
+
+      // Never allow an empty or older incoming zh to clobber a valid stored translation.
+      if (isValidTranslationText(sentence.zh)) {
+        const cleanZh = sentence.zh.trim()
+        if (!matchedRow || matchedRow.updatedAt <= now) {
+          toPutTranslations.push({
+            episodeId: slug,
+            sentenceId: sentence.i,
+            sourceTextHash: hash,
+            sourceRevision,
+            targetLanguage: DEFAULT_TARGET_LANG,
+            translation: cleanZh,
+            provider: matchedRow?.provider || 'imported',
+            model: matchedRow?.model || 'imported',
+            promptVersion: matchedRow?.promptVersion || 'v2',
+            updatedAt: now,
+          })
+        }
+        return { ...sentence, zh: cleanZh }
+      }
+
+      const preserved = matchedRow?.translation || existingZhByHash.get(hash) || ''
+      return preserved ? { ...sentence, zh: preserved } : sentence
+    })
+
+    if (toPutTranslations.length) {
+      await db.subtitleTranslations.bulkPut(toPutTranslations)
+    }
+
+    const lastEnd = mergedSentences.length ? mergedSentences[mergedSentences.length - 1].end : existing.duration
+    const mergedKeywords = keywords.length ? keywords : existing.keywords
+    const nextRecord: CustomEpisodeRecord = {
+      ...existing,
+      duration: existing.duration > 0 ? existing.duration : Math.round(lastEnd),
+      sentences: mergedSentences,
+      keywords: mergedKeywords,
+      transcriptPartial,
+      timestampsUnaligned: extra?.timestampsUnaligned ?? existing.timestampsUnaligned,
+      asrCoveredSec: extra?.asrCoveredSec ?? existing.asrCoveredSec,
+      sourceRevision,
+      updatedAt: now,
+    }
+    await db.customEpisodes.put(nextRecord)
+    savedRecord = nextRecord
   })
-  notifyCustomEpisodes()
+
+  if (savedRecord) {
+    notifyCustomEpisodes()
+    triggerAutoTranslationIfReady(savedRecord)
+  }
 }
 
 export async function deleteCustomEpisode(slug: string): Promise<void> {
+  translationScheduler.cancelEpisode(slug)
   const url = blobUrlCache.get(slug)
   if (url) {
     URL.revokeObjectURL(url)
     blobUrlCache.delete(slug)
   }
+  await deleteEpisodeTranslations(slug)
   await db.customEpisodes.delete(slug)
   notifyCustomEpisodes()
 }

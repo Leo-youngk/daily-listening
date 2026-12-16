@@ -62,8 +62,10 @@ interface PlayerState {
   /** 刷新当前正在播放的导入播客（如 AI 生成双语字幕完成后） */
   refreshTalk: (target?: string) => Promise<void>
   /** YouTube 内嵌视频桥接注册（供 Player.tsx 挂载 YouTubeEmbed 时调用） */
+  youtubeBridgeReady: boolean
   registerYoutubeBridge: (bridge: YoutubeBridge | null) => void
   onYoutubeState: (state: {
+    videoId?: string
     playing?: boolean
     buffering?: boolean
     time?: number
@@ -188,6 +190,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const youtubeModeRef = useRef(false)
   const ytBridgeRef = useRef<YoutubeBridge | null>(null)
   const ytPlayingRef = useRef(false)
+  const ytLastTimeRef = useRef(0)
+  const ytLastDurationRef = useRef(0)
+  const [youtubeBridgeReady, setYoutubeBridgeReady] = useState(false)
 
   const reloadManifest = useCallback(() => setManifestReload(value => value + 1), [])
 
@@ -274,20 +279,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [],
   )
 
-  const getSubtitleTime = useCallback(() => {
-    if (youtubeModeRef.current && ytBridgeRef.current) {
-      return ytBridgeRef.current.getTime() - offsetRef.current
+  const getCurrentPlaybackTime = useCallback(() => {
+    if (youtubeModeRef.current) {
+      if (ytBridgeRef.current) {
+        const t = ytBridgeRef.current.getTime()
+        if (Number.isFinite(t) && t >= 0) ytLastTimeRef.current = t
+      }
+      return ytLastTimeRef.current
     }
-    return (Number.isFinite(audio.currentTime) ? audio.currentTime : 0) - offsetRef.current
+    return Number.isFinite(audio.currentTime) ? audio.currentTime : 0
   }, [audio])
 
+  const getCurrentPlaybackDuration = useCallback(() => {
+    if (youtubeModeRef.current) {
+      if (ytBridgeRef.current) {
+        const d = ytBridgeRef.current.getDuration()
+        if (Number.isFinite(d) && d > 0) ytLastDurationRef.current = d
+      }
+      return ytLastDurationRef.current || talkRef.current?.duration || 0
+    }
+    return Number.isFinite(audio.duration) ? audio.duration : (talkRef.current?.duration || 0)
+  }, [audio])
+
+  const getSubtitleTime = useCallback(
+    () => getCurrentPlaybackTime() - offsetRef.current,
+    [getCurrentPlaybackTime],
+  )
+
   const updateClock = useCallback(() => {
-    const time = youtubeModeRef.current && ytBridgeRef.current
-      ? ytBridgeRef.current.getTime()
-      : (Number.isFinite(audio.currentTime) ? audio.currentTime : 0)
-    const duration = youtubeModeRef.current && ytBridgeRef.current
-      ? (ytBridgeRef.current.getDuration() || talkRef.current?.duration || 0)
-      : (Number.isFinite(audio.duration) ? audio.duration : 0)
+    const time = getCurrentPlaybackTime()
+    const duration = getCurrentPlaybackDuration()
     setClock(previous => {
       const currentIdx = sentenceAt(time - offsetRef.current)
       if (
@@ -297,7 +318,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       ) return previous
       return { time, duration, currentIdx }
     })
-  }, [audio, sentenceAt])
+  }, [getCurrentPlaybackDuration, getCurrentPlaybackTime, sentenceAt])
 
   const handlePlayFailure = useCallback((playError: unknown) => {
     setBuffering(false)
@@ -310,6 +331,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const startPlayback = useCallback(() => {
+    if (youtubeModeRef.current) return
     setError(null)
     setBuffering(true)
     void audio.play().catch(handlePlayFailure)
@@ -317,35 +339,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   /** 只累计真实播放推进，跳转和缓冲造成的大时间差不会算进学习时长。 */
   const sampleListenProgress = useCallback((allowPaused = false) => {
-    const current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
+    const current = getCurrentPlaybackTime()
     const previous = listenPositionRef.current
-    if (
-      previous !== null
-      && (allowPaused || !audio.paused)
-      && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
-    ) {
+    const activePlayback = youtubeModeRef.current
+      ? (allowPaused || ytPlayingRef.current)
+      : ((allowPaused || !audio.paused) && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
+    if (previous !== null && activePlayback) {
       const delta = current - previous
-      // timeupdate 在正常播放时频率较高；超过 2 秒视为缓冲或用户 seek。
-      if (delta >= 0 && delta <= 2) listenPendingRef.current += delta
+      // timeupdate 在正常播放时频率较高；超过 2.5 秒视为缓冲或用户 seek。
+      if (delta >= 0 && delta <= 2.5) listenPendingRef.current += delta
     }
     listenPositionRef.current = current
-  }, [audio])
+  }, [audio, getCurrentPlaybackTime])
 
   const flushListenProgress = useCallback(() => {
+    const activeSlug = slugRef.current
     sampleListenProgress(true)
     const wholeSeconds = Math.floor(listenPendingRef.current)
     if (wholeSeconds > 0) {
       recordListen(wholeSeconds)
       listenPendingRef.current -= wholeSeconds
     }
-    const curTime = youtubeModeRef.current && ytBridgeRef.current
-      ? ytBridgeRef.current.getTime()
-      : audio.currentTime
-    const curDur = youtubeModeRef.current && ytBridgeRef.current
-      ? (ytBridgeRef.current.getDuration() || talkRef.current?.duration || 0)
-      : (audio.duration || 0)
-    return !slugRef.current || saveProgress(slugRef.current, curTime, curDur)
-  }, [audio, sampleListenProgress])
+    if (!activeSlug) return true
+    const curTime = getCurrentPlaybackTime()
+    const curDur = getCurrentPlaybackDuration()
+    return saveProgress(activeSlug, curTime, curDur)
+  }, [getCurrentPlaybackDuration, getCurrentPlaybackTime, sampleListenProgress])
 
   const updateCachePolicy = useCallback(() => {
     let ahead = 0
@@ -391,8 +410,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       saved && saved.pos > 3 && saved.pos < knownDuration - 10 ? saved.pos : 0
     )
 
-    // 先结算并暂停上一篇，避免 pause 事件把旧进度写到新 slug。
+    // 先结算并暂停上一篇，避免 pause 事件或异步桥接事件把旧进度串写到新 slug。
     flushListenProgress()
+    if (youtubeModeRef.current && ytBridgeRef.current) {
+      ytBridgeRef.current.pause()
+    }
     audio.pause()
     listenPositionRef.current = null
     listenPendingRef.current = 0
@@ -408,6 +430,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     loopRef.current = 0
     loopSentenceRef.current = -1
     pendingSeekRef.current = startAt
+    ytLastTimeRef.current = startAt
+    ytLastDurationRef.current = meta.duration || 0
     setClock({ time: startAt, duration: meta.duration || 0, currentIdx: -1 })
 
     const isYoutube = source.startsWith('youtube://')
@@ -506,18 +530,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [manifestBySlug, updateClock])
 
   const registerYoutubeBridge = useCallback((bridge: YoutubeBridge | null) => {
+    if (!bridge) {
+      if (youtubeModeRef.current && ytBridgeRef.current) {
+        // Save last YouTube position before the Player overlay unmounts the iframe.
+        flushListenProgress()
+      }
+      ytBridgeRef.current = null
+      ytPlayingRef.current = false
+      setYoutubeBridgeReady(false)
+      if (youtubeModeRef.current) {
+        setPlaying(false)
+        setBuffering(false)
+      }
+      return
+    }
     ytBridgeRef.current = bridge
-    if (bridge && youtubeModeRef.current) {
+    setYoutubeBridgeReady(true)
+    if (youtubeModeRef.current) {
       bridge.setRate(rate)
-      if (pendingSeekRef.current !== null && pendingSeekRef.current > 0) {
-        bridge.seekTo(pendingSeekRef.current)
+      const resumeTime = pendingSeekRef.current ?? (ytLastTimeRef.current > 0 ? ytLastTimeRef.current : null)
+      if (resumeTime !== null && resumeTime > 0) {
+        bridge.seekTo(resumeTime)
         pendingSeekRef.current = null
       }
       updateClock()
     }
-  }, [rate, updateClock])
+  }, [flushListenProgress, rate, updateClock])
 
   const onYoutubeState = useCallback((state: {
+    videoId?: string
     playing?: boolean
     buffering?: boolean
     time?: number
@@ -526,6 +567,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     error?: string | null
   }) => {
     if (!youtubeModeRef.current) return
+    const activeVideoId = talkRef.current?.youtubeId
+    if (state.videoId && activeVideoId && state.videoId !== activeVideoId) return
+    if (typeof state.time === 'number' && Number.isFinite(state.time) && state.time >= 0) {
+      ytLastTimeRef.current = state.time
+    }
+    if (typeof state.duration === 'number' && Number.isFinite(state.duration) && state.duration > 0) {
+      ytLastDurationRef.current = state.duration
+    }
     if (state.error !== undefined) setError(state.error)
     if (state.ended) {
       ytPlayingRef.current = false
@@ -539,13 +588,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (state.playing !== ytPlayingRef.current) {
         ytPlayingRef.current = state.playing
         setPlaying(state.playing)
-        if (!state.playing) flushListenProgress()
+        if (state.playing) {
+          listenPositionRef.current = ytLastTimeRef.current
+        } else {
+          flushListenProgress()
+        }
       }
     }
     if (state.time !== undefined || state.duration !== undefined) {
+      if (ytPlayingRef.current) sampleListenProgress()
       updateClock()
     }
-  }, [flushListenProgress, updateClock])
+  }, [flushListenProgress, sampleListenProgress, updateClock])
 
   useEffect(() => {
     const applyPendingSeek = () => {
@@ -559,16 +613,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       updateClock()
     }
     const onPlay = () => {
+      if (youtubeModeRef.current) return
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setPlaying(true)
       setError(null)
       updateCachePolicy()
     }
     const onPlaying = () => {
+      if (youtubeModeRef.current) return
       setBuffering(false)
       updateCachePolicy()
     }
     const onPause = () => {
+      if (youtubeModeRef.current) return
       flushListenProgress()
       setPlaying(false)
       setBuffering(false)
@@ -576,17 +633,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       updateCachePolicy()
     }
     const onWaiting = () => {
+      if (youtubeModeRef.current) return
       sampleListenProgress(true)
       setBuffering(true)
       setAudioCachePlayback(slugRef.current, false, true)
     }
     const onCanPlay = () => {
+      if (youtubeModeRef.current) return
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setBuffering(false)
       applyPendingSeek()
       updateCachePolicy()
     }
     const onError = () => {
+      if (youtubeModeRef.current) return
       flushListenProgress()
       setBuffering(false)
       setPlaying(false)
@@ -594,6 +654,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setAudioCachePlayback(slugRef.current, false, true)
     }
     const onStalled = () => {
+      if (youtubeModeRef.current) return
       if (!audio.paused) setBuffering(true)
       setAudioCachePlayback(slugRef.current, false, true)
     }
@@ -683,7 +744,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [audio, flushListenProgress])
 
   const toggle = useCallback(() => {
-    if (youtubeModeRef.current && ytBridgeRef.current) {
+    if (youtubeModeRef.current) {
+      if (!ytBridgeRef.current) return
       if (ytPlayingRef.current) ytBridgeRef.current.pause()
       else ytBridgeRef.current.play()
       return
@@ -693,8 +755,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [audio, startPlayback])
 
   const pause = useCallback(() => {
-    if (youtubeModeRef.current && ytBridgeRef.current) {
-      ytBridgeRef.current.pause()
+    if (youtubeModeRef.current) {
+      ytBridgeRef.current?.pause()
       return
     }
     audio.pause()
@@ -702,9 +764,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const seek = useCallback((time: number) => {
     const requestedTime = Number.isFinite(time) ? time : 0
-    const maxDur = youtubeModeRef.current && ytBridgeRef.current
-      ? (ytBridgeRef.current.getDuration() || talkRef.current?.duration || requestedTime)
-      : (audio.duration || requestedTime)
+    const maxDur = getCurrentPlaybackDuration() || requestedTime
     const safeTime = Math.max(0, Math.min(requestedTime, maxDur))
     const targetSentence = sentenceAt(safeTime - offsetRef.current)
     // 用户主动跳句/拖进度时，单句循环应跟随新的句子，不能下一帧跳回旧句。
@@ -713,6 +773,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       loopLeftRef.current = loopRef.current === 999 ? 0 : loopRef.current
     }
     if (youtubeModeRef.current) {
+      ytLastTimeRef.current = safeTime
       if (ytBridgeRef.current) ytBridgeRef.current.seekTo(safeTime)
       else pendingSeekRef.current = safeTime
     } else if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) {
@@ -722,24 +783,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     setAudioCachePlayback(slugRef.current, false, true)
     setClock(previous => ({ ...previous, time: safeTime, currentIdx: targetSentence }))
-  }, [audio, sentenceAt])
+  }, [audio, getCurrentPlaybackDuration, sentenceAt])
 
   const skip = useCallback((delta: number) => {
-    const base = youtubeModeRef.current && ytBridgeRef.current
-      ? ytBridgeRef.current.getTime()
-      : audio.currentTime
-    seek(base + delta)
-  }, [audio, seek])
+    seek(getCurrentPlaybackTime() + delta)
+  }, [getCurrentPlaybackTime, seek])
 
   /**
    * 打开一集：已经是当前这集且加载好了，就只跳到指定位置 / 接着播，
    * 不重新拉音频（从列表、首页再点一次正在播的那集不能从头缓冲）。
    */
   const playTalk = useCallback((target: string, at?: number) => {
-    if (target === slugRef.current && talkRef.current && !audio.error) {
+    if (target === slugRef.current && talkRef.current && (youtubeModeRef.current || !audio.error)) {
       if (at !== undefined && Number.isFinite(at)) seek(at)
-      if (youtubeModeRef.current && ytBridgeRef.current) {
-        if (!ytPlayingRef.current) ytBridgeRef.current.play()
+      if (youtubeModeRef.current) {
+        if (ytBridgeRef.current && !ytPlayingRef.current) ytBridgeRef.current.play()
         return
       }
       if (audio.paused) startPlayback()
@@ -791,8 +849,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     loopSentenceRef.current = index
     if (sentence) {
       const targetTime = sentence.start + offsetRef.current
-      if (youtubeModeRef.current && ytBridgeRef.current) ytBridgeRef.current.seekTo(targetTime)
-      else audio.currentTime = targetTime
+      if (youtubeModeRef.current) {
+        ytLastTimeRef.current = targetTime
+        if (ytBridgeRef.current) ytBridgeRef.current.seekTo(targetTime)
+        else pendingSeekRef.current = targetTime
+      } else {
+        audio.currentTime = targetTime
+      }
       updateClock()
     }
   }, [audio, getSubtitleTime, sentenceAt, updateClock])
@@ -837,21 +900,21 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const retry = useCallback(() => {
     const currentSlug = slugRef.current
-    if (currentSlug) loadTalk(currentSlug, audio.currentTime)
-  }, [audio, loadTalk])
+    if (currentSlug) loadTalk(currentSlug, getCurrentPlaybackTime())
+  }, [getCurrentPlaybackTime, loadTalk])
 
   const value = useMemo<PlayerState>(() => ({
     manifest, manifestReady, manifestError, reloadManifest, slug, talk, loading, playing,
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
     subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
-    registerYoutubeBridge, onYoutubeState,
+    youtubeBridgeReady, registerYoutubeBridge, onYoutubeState,
   }), [
     manifest, manifestReady, manifestError, reloadManifest, slug, talk, loading, playing,
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
     subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
-    registerYoutubeBridge, onYoutubeState,
+    youtubeBridgeReady, registerYoutubeBridge, onYoutubeState,
   ])
   const actions = useMemo<PlayerActions>(() => ({ playTalk, flushProgress: flushListenProgress }), [playTalk, flushListenProgress])
   const canPruneEpisodes = customManifestReady && builtinManifest.length > 0

@@ -83,6 +83,13 @@ export function createApp(overrides: Partial<CfEnv> = {}) {
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
     LING_API_KEY: process.env.LING_API_KEY,
+    TRANSLATION_PROVIDER: process.env.TRANSLATION_PROVIDER,
+    TRANSLATION_API_BASE_URL: process.env.TRANSLATION_API_BASE_URL,
+    TRANSLATION_MODEL: process.env.TRANSLATION_MODEL,
+    TRANSLATION_API_KEY: process.env.TRANSLATION_API_KEY,
+    TRANSLATION_TIMEOUT_MS: process.env.TRANSLATION_TIMEOUT_MS,
+    TRANSLATION_CONCURRENCY: process.env.TRANSLATION_CONCURRENCY,
+    TRANSLATION_STREAMING: process.env.TRANSLATION_STREAMING,
     CACHE: previewCache(), CHECK_PUBLIC_URL: checkPublicDns,
     ASSETS: { async fetch(input) {
       const url = new URL(input instanceof Request ? input.url : String(input))
@@ -94,7 +101,14 @@ export function createApp(overrides: Partial<CfEnv> = {}) {
     ...overrides,
   }
   const app = express().disable('x-powered-by')
-  app.use(compression({ threshold: 512 }))
+  app.use(compression({
+    threshold: 512,
+    filter: (req, res) => {
+      if (req.headers.accept?.includes('text/event-stream')) return false
+      if (res.getHeader('Content-Type')?.toString().includes('text/event-stream')) return false
+      return compression.filter(req, res)
+    },
+  }))
   app.use('/api', (req, res, next) => express.raw({ type: () => true,
     limit: req.path === '/ai/transcribe-podcast' ? '20mb' : '2mb',
   })(req, res, next))

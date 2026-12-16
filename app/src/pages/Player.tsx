@@ -34,9 +34,10 @@ import type { BookWord } from '../lib/wordbook'
 import { showName } from '../lib/types'
 import SentenceAiSheet from '../components/SentenceAiSheet'
 import type { SentenceTarget } from '../components/SentenceAiSheet'
-import { transcribePodcastEpisode, translatePodcastTranscript } from '../lib/ai'
+import { transcribePodcastEpisode } from '../lib/ai'
 import { getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
 import YouTubeEmbed from '../components/YouTubeEmbed'
+import { resolveSentenceZh, useEpisodeTranslations } from '../hooks/useEpisodeTranslations'
 
 /** 字幕标注：在学的词铺底色，没学过的六级词加虚下划线；键是 normalizeTerm 后的表面形式 */
 type WordMarks = Map<string, 'learning' | 'new'>
@@ -112,8 +113,10 @@ function markClass(mark?: 'learning' | 'new') {
   return mark ? ` is-${mark}` : ''
 }
 
-const SentenceRow = memo(function SentenceRow({ s, active, scale, hideZh, marks, onSeek, onWord, onPrefetch, onExplain }: {
+const SentenceRow = memo(function SentenceRow({ s, zh, pendingActiveZh, active, scale, hideZh, marks, onSeek, onWord, onPrefetch, onExplain }: {
   s: Sentence
+  zh: string
+  pendingActiveZh: boolean
   active: boolean
   scale: number
   hideZh: boolean
@@ -149,9 +152,14 @@ const SentenceRow = memo(function SentenceRow({ s, active, scale, hideZh, marks,
           析
         </button>
       </div>
-      {!hideZh && s.zh && (
-        <p lang="zh-CN" className="subtitle-translation" style={{ fontSize: `${15 * scale}px` }}>
-          {s.zh}
+      {!hideZh && zh && (
+        <p lang="zh-CN" className="subtitle-translation is-fade-in" style={{ fontSize: `${15 * scale}px` }}>
+          {zh}
+        </p>
+      )}
+      {!hideZh && !zh && pendingActiveZh && (
+        <p lang="zh-CN" className="subtitle-translation is-pending" style={{ fontSize: `${14 * scale}px` }}>
+          译文准备中…
         </p>
       )}
     </div>
@@ -166,10 +174,12 @@ interface TranscriptHandle {
  * 长文稿只挂载可见句子与上下各 8 句；滚动不会重建整篇，也不用布局几千个离屏段落。
  * 每句按真实双语高度测量，保留逐词查词与高亮；远距离跳转由索引定位并校准高度。
  */
-const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, hideZh, marks, onSeek, onWord, onPrefetch, onExplain, onRowsRendered, rootRef, ref }: {
+const SubtitleList = memo(function SubtitleList({ sentences, translations, translationActive, currentIdx, scale, hideZh, marks, onSeek, onWord, onPrefetch, onExplain, onRowsRendered, rootRef, ref }: {
   ref: Ref<TranscriptHandle>
   rootRef: RefObject<HTMLElement | null>
   sentences: Sentence[]
+  translations: ReadonlyMap<number, string>
+  translationActive: boolean
   currentIdx: number
   scale: number
   hideZh: boolean
@@ -191,9 +201,10 @@ const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, 
     getItemKey: useCallback(index => sentences[index].i, [sentences]),
     estimateSize: index => {
       const s = sentences[index]
+      const zh = resolveSentenceZh(s, translations)
       const width = Math.max(160, geometry.width)
       const english = Math.max(1, Math.ceil(s.en.length * 9.5 * scale / width)) * 27 * scale
-      const chinese = hideZh || !s.zh ? 0 : 6 + Math.ceil(s.zh.length * 15 * scale / width) * 24 * scale
+      const chinese = hideZh || !zh ? 0 : 6 + Math.ceil(zh.length * 15 * scale / width) * 24 * scale
       return 26 + english + chinese
     },
     scrollMargin: geometry.margin,
@@ -202,6 +213,9 @@ const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, 
     useAnimationFrameWithResizeObserver: true,
     directDomUpdates: true,
   })
+  // Protect scroll anchor when dynamic translations expand rows strictly above the current viewport.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
+    item.start < (instance.scrollOffset ?? 0)
   useLayoutEffect(onRowsRendered)
   useImperativeHandle(ref, () => ({
     scrollToSentence: index => {
@@ -278,22 +292,29 @@ const SubtitleList = memo(function SubtitleList({ sentences, currentIdx, scale, 
   return (
     <div className="subtitle-list" ref={listRef}>
       <div ref={virtualizer.containerRef} style={{ position: 'relative', width: '100%' }}>
-        {virtualizer.getVirtualItems().map(item => (
-          <div key={item.key} data-row={item.index} data-index={item.index}
-            ref={virtualizer.measureElement} className="subtitle-virtual-row">
-            <SentenceRow
-              s={sentences[item.index]}
-              active={item.index === currentIdx}
-              scale={scale}
-              hideZh={hideZh}
-              marks={marks}
-              onSeek={onSeek}
-              onWord={onWord}
-              onPrefetch={onPrefetch}
-              onExplain={onExplain}
-            />
-          </div>
-        ))}
+        {virtualizer.getVirtualItems().map(item => {
+          const sentence = sentences[item.index]
+          const zh = resolveSentenceZh(sentence, translations)
+          const isCurrent = item.index === currentIdx
+          return (
+            <div key={item.key} data-row={item.index} data-index={item.index}
+              ref={virtualizer.measureElement} className="subtitle-virtual-row">
+              <SentenceRow
+                s={sentence}
+                zh={zh}
+                pendingActiveZh={isCurrent && translationActive}
+                active={isCurrent}
+                scale={scale}
+                hideZh={hideZh}
+                marks={marks}
+                onSeek={onSeek}
+                onWord={onWord}
+                onPrefetch={onPrefetch}
+                onExplain={onExplain}
+              />
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -309,8 +330,10 @@ const LONG_SENTENCE = 110
  * 卡片高度由版面决定、不随句子长短变。同步线由 Player 的 rAF 直接改 class（is-reading），
  * 这里只在换句时重渲染。词与词之间的空白也标上 data-g，线才能连成一条。
  */
-const NowLine = memo(function NowLine({ sentence, prev, next, hideZh, onOpen, ref }: {
+const NowLine = memo(function NowLine({ sentence, zh, pendingZh, prev, next, hideZh, onOpen, ref }: {
   sentence: Sentence
+  zh: string
+  pendingZh: boolean
   prev?: string
   next?: string
   hideZh: boolean
@@ -332,7 +355,8 @@ const NowLine = memo(function NowLine({ sentence, prev, next, hideZh, onOpen, re
       <p lang="en" className="now-line-ctx is-prev" aria-hidden>{prev}</p>
       <span className="now-line-current">
         <p lang="en" className={cn('now-line-en', text.length > LONG_SENTENCE && 'is-long')}>{nodes}</p>
-        {!hideZh && sentence.zh && <p lang="zh-CN" className="now-line-zh">{sentence.zh}</p>}
+        {!hideZh && zh && <p lang="zh-CN" className="now-line-zh is-fade-in">{zh}</p>}
+        {!hideZh && !zh && pendingZh && <p lang="zh-CN" className="now-line-zh is-pending">译文准备中…</p>}
       </span>
       <p lang="en" className="now-line-ctx is-next" aria-hidden>{next}</p>
       <ChevronDownIcon className="now-line-expand" aria-hidden />
@@ -412,6 +436,25 @@ export default function Player({ slug }: { slug: string }) {
   const displayTalk = talk ?? meta
   const sentences = talk?.sentences ?? []
   const tint = useCoverTint(displayTalk?.cover)
+
+  // Current playback time synced to sentence transitions/seeks for predictive subtitle buffering
+  const activeSentenceStart = sentences[position.currentIdx]?.start ?? Math.max(0, getSubtitleTime())
+  const {
+    translations: streamedTranslations,
+    task: translationTask,
+    retry: retryTranslation,
+  } = useEpisodeTranslations({
+    talk,
+    currentTime: activeSentenceStart,
+    playbackRate: settings.rate,
+    hideZh: settings.hideZh,
+  })
+  const translationsRef = useRef(streamedTranslations)
+  translationsRef.current = streamedTranslations
+  const translationActive = Boolean(
+    translationTask
+    && (translationTask.status === 'queued' || translationTask.status === 'running' || translationTask.status === 'retrying'),
+  )
 
   // 虚线只标六级新增词：四级基础词大多已经会了，全标出来满屏都是线
   const marks = useMemo<WordMarks>(() => {
@@ -646,11 +689,12 @@ export default function Player({ slug }: { slug: string }) {
   const handleWord = useCallback((wordIndex: number, sen: Sentence) => {
     const token = tokenizeSentence(sen.en)[wordIndex]
     if (!token) return
+    const zh = resolveSentenceZh(sen, translationsRef.current)
     setDict({
       word: normalizeTerm(token.text),
       wordIndex,
       sentence: sen.en,
-      sentenceZh: sen.zh || undefined,
+      sentenceZh: zh || undefined,
       slug,
       sentenceIdx: sen.i,
       startTime: sen.start,
@@ -669,6 +713,8 @@ export default function Player({ slug }: { slug: string }) {
     })
   }, [slug, displayTalk?.title])
 
+  // Only used when an imported episode has NO English transcript yet (ASR or YouTube caption fetch).
+  // Once English sentences are saved, TranslationScheduler automatically streams Chinese without manual clicks.
   const handleGenerateSubtitles = useCallback(async () => {
     if (transcribing) return
     setTranscribing(true)
@@ -676,24 +722,31 @@ export default function Player({ slug }: { slug: string }) {
     try {
       const ep = await getCustomEpisode(slug)
       if (!ep) throw new Error('未找到导入播客记录')
-      if (ep.youtubeId && !ep.sentences.length) {
+      if (ep.youtubeId) {
         await refreshYoutubeEpisodeCaptions(slug)
         await p.refreshTalk(slug)
         return
       }
-      const result = ep.sentences.length ? await translatePodcastTranscript({
-        sentences: ep.sentences, keywords: ep.keywords, title: ep.title, partialClip: ep.transcriptPartial,
-      }, undefined, async partial => {
-        await saveCustomEpisodeTranscript(slug, partial.sentences, partial.keywords, partial.partialClip)
-        await p.refreshTalk(slug)
-      }) : await transcribePodcastEpisode({
+      const result = await transcribePodcastEpisode({
         audioUrl: ep.audioUrl || undefined,
         audioBlob: ep.localAudioBlob,
         mimeType: ep.localAudioMime,
         title: ep.title,
         duration: ep.duration,
+        transcriptUrl: ep.transcriptUrl,
+        resumeFromSec: ep.asrCoveredSec,
+        existingSentences: ep.sentences,
+      }, undefined, async partial => {
+        await saveCustomEpisodeTranscript(slug, partial.sentences, partial.keywords, partial.partialClip, {
+          timestampsUnaligned: partial.timestampsUnaligned,
+          asrCoveredSec: partial.coveredSec,
+        })
+        await p.refreshTalk(slug)
       })
-      await saveCustomEpisodeTranscript(slug, result.sentences, result.keywords, result.partialClip)
+      await saveCustomEpisodeTranscript(slug, result.sentences, result.keywords, result.partialClip, {
+        timestampsUnaligned: result.timestampsUnaligned,
+        asrCoveredSec: result.coveredSec,
+      })
       await p.refreshTalk(slug)
     } catch (err) {
       setTranscribeError(err instanceof Error ? err.message : 'AI 生成字幕失败，请稍后重试')
@@ -702,18 +755,18 @@ export default function Player({ slug }: { slug: string }) {
     }
   }, [slug, transcribing, p])
 
-  const translationCard = talk?.isCustom && sentences.some(sentence => !sentence.zh?.trim()) ? (
-    <div className="quiet-caption-action player-ai-sub-card">
-      <button type="button" className="pill-button is-small" onClick={() => void handleGenerateSubtitles()} disabled={transcribing}>
-        {transcribing ? <><Loader2Icon className="spin" /> 翻译中 {Math.round(sentences.filter(sentence => sentence.zh?.trim()).length / Math.max(1, sentences.length) * 100)}%</> : <><SparklesIcon /> 生成中文翻译</>}
-      </button>
-      {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
+  // Quiet failure notice ONLY after automatic recovery fails. No manual translation trigger in normal flow.
+  const translationErrorBanner = !settings.hideZh && translationTask?.status === 'failed' ? (
+    <div role="status" className="player-translation-fallback">
+      <span>中文翻译暂时不可用，英文字幕仍可正常使用。</span>
+      <button type="button" className="row-button" onClick={retryTranslation}>重试</button>
     </div>
   ) : null
 
   const openText = useCallback(() => updateSettings({ playerView: 'text' }), []) // eslint-disable-line react-hooks/exhaustive-deps
   const nowIdx = sentences[position.currentIdx] ? position.currentIdx : 0
   const nowSentence = sentences[nowIdx]
+  const nowSentenceZh = nowSentence ? resolveSentenceZh(nowSentence, streamedTranslations) : ''
   const close = () => goBack('/programs')
   const finished = !!talk && position.finished
   const buffering = p.buffering && !p.loading
@@ -735,7 +788,18 @@ export default function Player({ slug }: { slug: string }) {
         </div>
       )}
       {p.notice && !p.error && <p role="status" className="player-notice">{p.notice}</p>}
-      {displayTalk?.transcriptPartial && <p className="player-notice">AI 字幕仅覆盖音频前段</p>}
+      {displayTalk?.timestampsUnaligned && (
+        <p className="player-notice">当前文稿暂无精确时间轴，可对照收听</p>
+      )}
+      {displayTalk?.transcriptPartial && (
+        <div className="player-notice flex items-center justify-between gap-2">
+          <span>AI 字幕仅覆盖音频前段</span>
+          {talk?.isCustom && !talk.youtubeId && !transcribing && (
+            <button type="button" className="row-button" onClick={() => void handleGenerateSubtitles()}>继续识别后续</button>
+          )}
+        </div>
+      )}
+      {translationErrorBanner}
     </>
   )
 
@@ -817,6 +881,8 @@ export default function Player({ slug }: { slug: string }) {
           <NowLine
             ref={previewRef}
             sentence={nowSentence}
+            zh={nowSentenceZh}
+            pendingZh={translationActive}
             prev={sentences[nowIdx - 1]?.en}
             next={sentences[nowIdx + 1]?.en}
             hideZh={settings.hideZh}
@@ -825,7 +891,7 @@ export default function Player({ slug }: { slug: string }) {
         ) : talk?.isCustom ? (
           <div className="quiet-caption-action player-ai-sub-card">
             <div className="player-ai-sub-copy">
-              <strong>{talk.youtubeId ? '获取视频字幕' : '还没有双语字幕'}</strong>
+              <strong>{talk.youtubeId ? '获取视频字幕' : '还没有英文字幕'}</strong>
             </div>
             <button
               type="button"
@@ -833,14 +899,13 @@ export default function Player({ slug }: { slug: string }) {
               onClick={() => void handleGenerateSubtitles()}
               disabled={transcribing}
             >
-              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : '正在 AI 听译…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : 'AI 生成双语字幕'}</>}
+              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : '正在识别英文字幕…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : 'AI 识别英文字幕'}</>}
             </button>
             {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
           </div>
         ) : (
           <div className="now-line skeleton" aria-hidden />
         )}
-        {translationCard}
         {status}
         {finished && (
           <button className="player-finish-inline" onClick={() => setShowWords(true)}>听完了 · 清点本集生词</button>
@@ -869,7 +934,7 @@ export default function Player({ slug }: { slug: string }) {
         {view === 'text' && talk && sentences.length === 0 && talk.isCustom && (
           <div className="quiet-caption-action player-ai-sub-card is-text-view">
             <div className="player-ai-sub-copy">
-              <strong>{talk.youtubeId ? '获取这期视频的字幕' : '为这期导入播客生成双语字幕'}</strong>
+              <strong>{talk.youtubeId ? '获取这期视频的字幕' : '为这期导入播客生成英文字幕'}</strong>
             </div>
             <button
               type="button"
@@ -877,17 +942,18 @@ export default function Player({ slug }: { slug: string }) {
               onClick={() => void handleGenerateSubtitles()}
               disabled={transcribing}
             >
-              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : 'AI 听译与时间轴对齐中…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : '一键生成双语字幕'}</>}
+              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : 'AI 识别与时间轴对齐中…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : 'AI 识别英文字幕'}</>}
             </button>
             {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
           </div>
         )}
-        {view === 'text' && translationCard}
         {view === 'text' && talk && sentences.length > 0 && <SubtitleList
           key={talk.slug}
           ref={transcriptRef}
           rootRef={scrollBoxRef}
           sentences={sentences}
+          translations={streamedTranslations}
+          translationActive={translationActive}
           currentIdx={position.currentIdx}
           scale={settings.fontScale}
           hideZh={settings.hideZh}

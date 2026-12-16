@@ -9,10 +9,7 @@
     "lint": "oxlint",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "preview": "vite preview --host 0.0.0.0 --port 3000",
-    "predev": "python ../scripts/build_lexicon.py",
-    "prebuild": "python ../scripts/build_lexicon.py",
-    "pretest": "python ../scripts/build_lexicon.py"
+    "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "^2.0.1",

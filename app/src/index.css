@@ -788,9 +788,17 @@ button.me-row:active { background: var(--color-fill-strong); }
 .subtitle-word.is-learning { background: color-mix(in srgb, var(--primary) 13%, transparent); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--primary) 13%, transparent); }
 .subtitle-word.is-new { text-decoration: underline dotted var(--primary); text-decoration-thickness: 1.5px; text-underline-offset: 5px; }
 .subtitle-translation { margin-top: 6px; color: var(--sub-zh); line-height: 1.6; overflow-wrap: anywhere; transition: color 220ms ease; }
+.subtitle-translation.is-fade-in, .now-line-zh.is-fade-in { animation: subtitle-zh-fade 220ms ease-out; }
+.subtitle-translation.is-pending, .now-line-zh.is-pending { color: var(--color-sub); opacity: .68; }
 .subtitle-sentence[aria-current] .subtitle-translation { color: var(--sub-zh-active); }
+.player-translation-fallback {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 8px 0; padding: 8px 12px; border-radius: 10px;
+  background: var(--color-surface); color: var(--color-sub); font-size: 12.5px; line-height: 1.45;
+}
+@keyframes subtitle-zh-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .subtitle-english, .subtitle-word, .subtitle-translation { transition: none; }
+  .subtitle-english, .subtitle-word, .subtitle-translation, .subtitle-translation.is-fade-in, .now-line-zh.is-fade-in { transition: none; animation: none; }
 }
 
 .player-dock { position: relative; z-index: 5; flex: 0 0 auto; padding-top: 12px; padding-right: 20px; padding-left: 20px; border-radius: 22px 22px 0 0; background: var(--color-bg); box-shadow: 0 -1px 0 var(--color-line), 0 -12px 32px rgb(0 0 0 / 6%); }
@@ -1358,6 +1366,10 @@ button:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; 
 }
 .yt-embed-host iframe {
   position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+}
+.yt-embed-fallback {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 14px; background: rgb(0 0 0 / 78%); color: #fff; font-size: 13px; text-align: center;
 }
 .yt-mini-bar {
   display: flex; align-items: center; gap: 10px; padding: 8px 14px; margin: 0 16px 6px;

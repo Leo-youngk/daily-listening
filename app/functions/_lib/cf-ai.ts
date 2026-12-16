@@ -21,6 +21,13 @@ export interface CfEnv {
   GEMINI_API_KEY?: string
   GEMINI_MODEL?: string
   LING_API_KEY?: string
+  TRANSLATION_PROVIDER?: string
+  TRANSLATION_API_BASE_URL?: string
+  TRANSLATION_MODEL?: string
+  TRANSLATION_API_KEY?: string
+  TRANSLATION_TIMEOUT_MS?: string
+  TRANSLATION_CONCURRENCY?: string
+  TRANSLATION_STREAMING?: string
   /** Node preview additionally checks DNS answers at every redirect hop. */
   CHECK_PUBLIC_URL?: (url: URL) => Promise<void>
   CACHE?: Pick<Cache, 'match' | 'put'>
@@ -343,7 +350,37 @@ export interface ParsedRssShow {
     audioUrl: string
     cover: string
     description: string
+    transcriptUrl?: string
   }>
+}
+
+function matchBestTranscriptUrl(block: string): string | undefined {
+  const re = /<podcast:transcript\b([^>]*)\/?>/gi
+  let bestUrl: string | undefined
+  let bestScore = -1
+  let match: RegExpExecArray | null
+  while ((match = re.exec(block)) !== null) {
+    const attrs = match[1]
+    const urlMatch = /\burl=["']([^"']+)["']/i.exec(attrs)
+    const url = urlMatch ? stripHtmlAndDecode(urlMatch[1]) : ''
+    if (!url || !/^https?:\/\//i.test(url)) continue
+    const typeMatch = /\btype=["']([^"']+)["']/i.exec(attrs)
+    const mime = (typeMatch?.[1] ?? '').toLowerCase()
+    const langMatch = /\blanguage=["']([^"']+)["']/i.exec(attrs)
+    const lang = (langMatch?.[1] ?? '').toLowerCase()
+    let score = 1
+    if (mime.includes('vtt') || /\.vtt(\?|$)/i.test(url)) score = 50
+    else if (mime.includes('srt') || mime.includes('subrip') || /\.srt(\?|$)/i.test(url)) score = 45
+    else if (mime.includes('json') || /\.json(\?|$)/i.test(url)) score = 40
+    else if (mime.includes('text/plain') || /\.txt(\?|$)/i.test(url)) score = 15
+    else if (mime.includes('html')) score = 0
+    if (lang.startsWith('en')) score += 10
+    if (score > bestScore) {
+      bestScore = score
+      bestUrl = url
+    }
+  }
+  return bestScore > 0 ? bestUrl : undefined
 }
 
 export function parseRssOrAtomXml(xml: string, feedUrl: string): ParsedRssShow | null {
@@ -379,8 +416,9 @@ export function parseRssOrAtomXml(xml: string, feedUrl: string): ParsedRssShow |
     const duration = parseDurationSec(matchTagText(block, ['itunes:duration']))
     const cover = matchAttr(block, 'itunes:image', 'href') || matchAttr(block, 'media:thumbnail', 'url') || showArtwork
     const description = matchTagText(block, ['itunes:summary', 'description', 'summary', 'content:encoded']).slice(0, 300)
+    const transcriptUrl = matchBestTranscriptUrl(block)
 
-    episodes.push({ id: guid, title, date, duration, audioUrl, cover, description })
+    episodes.push({ id: guid, title, date, duration, audioUrl, cover, description, ...(transcriptUrl ? { transcriptUrl } : {}) })
     idx++
   }
 

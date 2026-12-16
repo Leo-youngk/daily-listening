@@ -133,11 +133,31 @@ export interface CustomEpisodeRecord {
   localAudioBlob?: Blob
   localAudioMime?: string
   feedUrl?: string
+  /** RSS 官方字幕链接（podcast:transcript） */
+  transcriptUrl?: string
   description?: string
   sentences: { i: number; start: number; end: number; en: string; zh: string }[]
   keywords: { term: string; def: string }[]
   transcriptPartial?: boolean
+  /** ASR 无法提供真实时间戳时标记为未对齐，避免伪造精确时间轴 */
+  timestampsUnaligned?: boolean
+  /** 分段转写已覆盖到的音频秒数（支持断点续传） */
+  asrCoveredSec?: number
+  sourceRevision?: string
   addedAt: number
+  updatedAt: number
+}
+
+export interface SubtitleTranslationRecord {
+  episodeId: string
+  sentenceId: number
+  sourceTextHash: string
+  sourceRevision: string
+  targetLanguage: string
+  translation: string
+  provider: string
+  model: string
+  promptVersion: string
   updatedAt: number
 }
 
@@ -155,6 +175,7 @@ class AppDB extends Dexie {
   notes!: EntityTable<SentenceNoteRecord, 'id'>
   customEpisodes!: EntityTable<CustomEpisodeRecord, 'slug'>
   aiCache!: EntityTable<AiCacheRecord, 'key'>
+  subtitleTranslations!: Dexie.Table<SubtitleTranslationRecord, [string, number, string]>
 
   constructor() {
     super('daily-listening')
@@ -170,6 +191,16 @@ class AppDB extends Dexie {
       notes: '++id, sourceType, sourceId, createdAt',
       customEpisodes: 'slug, addedAt, date',
       aiCache: 'key, expiresAt',
+    })
+    this.version(3).stores({
+      cards: 'term, status, due, addedAt',
+      reviews: '++id, term, at',
+      books: 'id, updatedAt, addedAt',
+      bookChapters: '[bookId+index], bookId',
+      notes: '++id, sourceType, sourceId, createdAt',
+      customEpisodes: 'slug, addedAt, date',
+      aiCache: 'key, expiresAt',
+      subtitleTranslations: '[episodeId+sentenceId+targetLanguage], episodeId, [episodeId+targetLanguage], updatedAt',
     })
   }
 }
