@@ -89,8 +89,10 @@ interface WorkItem {
   key: string
 }
 
-export const CODE_VERSION = '2026-12-16.3'
+export const CODE_VERSION = '2026-12-16.4'
 const LANE_WALL_MS = 9 * 60_000
+/** Real rounds wait seconds on a provider; ~500 fit in one lane. More than this means a spin. */
+const LANE_MAX_ROUNDS = 2_000
 const LANE_HEARTBEAT_MS = 60_000
 const BACKOFF = [2_000, 8_000, 30_000, 120_000, 600_000, 1_800_000]
 /** Translation lines retry quickly; the batch shrinks instead of the wait growing. */
@@ -1388,8 +1390,15 @@ export class EpisodeEngine extends DurableObject<Env> {
     beat()
     let idleRounds = 0
     let deferred = 0
+    let rounds = 0
     while (Date.now() < deadline && !this.meta('cancelled', false)) {
       beat()
+      // Safety net: a real round waits seconds on a provider, so thousands of rounds mean a spin.
+      // Storage reads are metered per row on the shared account quota; stop and let the alarm resume.
+      if (++rounds > LANE_MAX_ROUNDS) {
+        console.warn('lane round cap reached', lane, processed)
+        break
+      }
       // Work that keeps being deferred (budget, gate) must not spin: back off, then hand over to the alarm.
       if (deferred >= 3) {
         if (deferred >= 12 || this.paused()) break
@@ -1398,7 +1407,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       while (tasks.size < concurrency) {
         const item = this.nextAsr() ?? this.nextTranslation()
         if (!item) break
-        const task = (item.kind === 'asr' ? this.runAsr(item, lane).then(() => true) : this.runTranslation(item, lane))
+        const task = (item.kind === 'asr' ? this.runAsr(item, lane) : this.runTranslation(item, lane))
           .then(made => { processed++; deferred = made ? 0 : deferred + 1 }, () => { deferred++ })
           .finally(() => { tasks.delete(task) })
         tasks.add(task)
@@ -1653,11 +1662,12 @@ export class EpisodeEngine extends DurableObject<Env> {
     }
   }
 
-  private async runAsr(item: WorkItem, lane: string): Promise<void> {
+  /** Resolves true when a window was sent for recognition; false when it was deferred (budget, gate). */
+  private async runAsr(item: WorkItem, lane: string): Promise<boolean> {
     const window = item.window!
     const episode = this.episode()!
     const map = this.meta<Mp3Map | null>('mp3', null)
-    if (!map || !this.env.AI) return
+    if (!map || !this.env.AI) return false
     this.asrInflight.add(window.start)
     this.sql.exec("UPDATE asr SET status = 'running', next_at = ? WHERE start = ?", Date.now(), window.start)
     const provider: ProviderSpec = { kind: 'workers-ai', gate: 'whisper', model: 'whisper', ai: this.env.AI }
@@ -1666,14 +1676,14 @@ export class EpisodeEngine extends DurableObject<Env> {
     if (!budget.ok) {
       this.sql.exec("UPDATE asr SET status = 'retry', next_at = ?, error = 'asr_budget' WHERE start = ?", Date.now() + 3600_000, window.start)
       this.asrInflight.delete(window.start)
-      return
+      return false
     }
     const lease = await this.acquire(provider, 2, 60_000)
     if (!lease) {
       await this.gateStub().adjust(`asr-sec:${today()}`, -seconds)
       this.sql.exec("UPDATE asr SET status = 'retry', next_at = ? WHERE start = ?", Date.now() + 5_000, window.start)
       this.asrInflight.delete(window.start)
-      return
+      return false
     }
     let outcome: GateOutcome = 'ok'
     const started = Date.now()
@@ -1693,6 +1703,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       if (err.code === 'source_changed') {
         // Never mix timelines from two media versions: restart the probe.
         this.sql.exec('DELETE FROM meta WHERE k = ?', 'mp3')
+        this.metaMap().delete('mp3')
         this.sql.exec("DELETE FROM asr WHERE status != 'done'")
         this.sql.exec('DELETE FROM jobs WHERE id = ?', 'asr_probe')
       } else if (err.retryable || attempts < 3) {
@@ -1707,6 +1718,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       void lane
     }
     if (episode.kind === 'podcast') this.derivePodcastStatus()
+    return true
   }
 
   /* -------------------------------------------------- persistence outputs */

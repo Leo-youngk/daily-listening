@@ -68,6 +68,9 @@ npm test                            # 含 FSRS / IndexedDB（fake-indexeddb）�
 推到 `main` 由 GitHub Actions 校验数据、类型检查、测试、构建并部署到 Cloudflare Pages，之后跑线上验收
 （`scripts/verify_deploy.py`，会先等生产域名切到本次提交再验）。音频由 `scripts/deploy_audio_r2.py` 上传 R2，不需要单独部署。
 
+导入节目的字幕获取、整集翻译和缺口 ASR 由独立的后台引擎 Worker `daily-listening-engine`（`app/engine/`）完成，不依赖播放页是否打开。CI 会先部署引擎，再部署 Pages。
+架构、接口、配置和回滚方法见 [docs/engine/README.md](docs/engine/README.md)，测试结果见 [docs/engine/test-report.md](docs/engine/test-report.md)。
+
 ## 数据安全
 
 学习记录（单词卡片、复习日志）只存在本机 IndexedDB。换手机或删除主屏 App 前，在「我的 → 学习记录」导出备份。
