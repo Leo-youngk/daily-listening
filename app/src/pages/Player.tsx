@@ -1048,9 +1048,11 @@ export default function Player({ slug }: { slug: string }) {
                   options={[['standard', '标准'], ['high', '高']] as const}
                   onChange={v => { updateSettings({ audioQuality: v }); p.setQuality(v) }} />
               </SettingRow>
-              <div className="group-row is-stacked">
-                <OfflineControl slug={slug} quality={p.quality} url={talk?.audioUrls?.[p.quality]} />
-              </div>
+              {!talk?.youtubeId && (
+                <div className="group-row is-stacked">
+                  <OfflineControl slug={slug} quality={p.quality} url={talk?.audioUrls?.[p.quality]} />
+                </div>
+              )}
             </div>
 
             {talk?.sourceUrl && (

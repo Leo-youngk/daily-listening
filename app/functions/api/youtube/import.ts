@@ -3,7 +3,7 @@
  * 解析 YouTube 视频链接，提取标题、频道、封面、时长与原生英中双语字幕（30 分钟边缘缓存）
  */
 import type { CfPagesContext } from '../../_lib/cf-ai'
-import { getEdgeCache, jsonResp } from '../../_lib/cf-ai'
+import { getEdgeCache, jsonResp, overEdgeRateLimit } from '../../_lib/cf-ai'
 import { fetchBrowserYoutubeEpisode } from '../../_lib/youtube-browser'
 import { extractYoutubeVideoId, fetchYoutubeEpisode } from '../../_lib/youtube'
 
@@ -20,6 +20,19 @@ export const onRequestGet = async (context: CfPagesContext): Promise<Response> =
   if (cache) {
     const hit = await cache.match(cacheKey)
     if (hit) return hit
+  }
+
+  // Cache misses trigger upstream InnerTube/BROWSER work; keep that path bounded per IP.
+  const ip = context.request.headers.get('CF-Connecting-IP') ?? 'unknown'
+  if (await overEdgeRateLimit(ip, 'youtube-import', 20, 60)) {
+    return new Response(JSON.stringify({ error: '导入请求过于频繁，请稍后重试', code: 'rate_limited' }), {
+      status: 429,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Retry-After': '10',
+      },
+    })
   }
 
   try {

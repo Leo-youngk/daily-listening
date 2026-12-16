@@ -19,9 +19,11 @@ registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), {
   denylist: [/^\/api\//, /^\/audio\//, /^\/data\//, /^\/dict\//, /^\/wordbook\//, /^\/examples\//],
 }))
 
-// Never intercept API calls (especially SSE streaming subtitle translation or audio-proxy) in SW caches.
+// Never intercept ordinary API calls in SW caches. The downloaded audio proxy is the
+// exception: its Range requests must still be served from explicitly stored chunks offline.
 registerRoute(({ url, request }) => {
-  if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) return false
+  if (url.origin === self.location.origin && url.pathname.startsWith('/api/')
+    && url.pathname !== '/api/podcasts/audio-proxy') return false
   if (request.headers.get('accept')?.includes('text/event-stream')) return false
   return request.destination === 'audio' || (
     url.origin === self.location.origin && /^\/audio\/v1\/(standard|high)\/[a-z0-9_-]+\.(mp3|m4a)$/.test(url.pathname)

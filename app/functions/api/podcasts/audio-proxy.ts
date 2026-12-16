@@ -83,12 +83,14 @@ async function proxyAudio(context: CfPagesContext, isHead: boolean): Promise<Res
     }
 
     const outHeaders = defensiveHeaders()
-    for (const key of ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
-      const val = upstream.headers.get(key)
-      if (val) outHeaders.set(key, val)
-    }
-    const cleanMime = upstreamType?.split(';')[0].trim().toLowerCase()
     if (upstream.ok) {
+      // Validators and lengths only describe the upstream body on success. Copying them
+      // onto the short error text below would break the response framing.
+      for (const key of ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+        const val = upstream.headers.get(key)
+        if (val) outHeaders.set(key, val)
+      }
+      const cleanMime = upstreamType?.split(';')[0].trim().toLowerCase()
       outHeaders.set('Content-Type', cleanMime && isAllowedProxiedAudioMime(cleanMime) ? cleanMime : 'application/octet-stream')
       if (!outHeaders.has('accept-ranges')) outHeaders.set('Accept-Ranges', 'bytes')
       outHeaders.set('Cache-Control', 'public, max-age=86400')

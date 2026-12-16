@@ -56,6 +56,23 @@ it('P10 audio proxy preserves byte ranges, validators, status, bytes and HEAD bo
   }), { numRuns: 100 })
 })
 
+it('P10b audio proxy never copies upstream framing onto its own error text body', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>' + 'x'.repeat(5000) + '</html>', {
+    status: 404,
+    headers: { 'Content-Type': 'text/html', 'Content-Length': '5013' },
+  })))
+  const context: CfPagesContext = {
+    request: new Request('https://app.example/api?url=https://audio.example/missing'),
+    env: { ASSETS: { fetch: async () => new Response() } },
+    waitUntil() {},
+  }
+  const result = await onRequestGet(context)
+  expect(result.status).toBe(404)
+  expect(result.headers.get('content-length')).toBeNull()
+  expect(result.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+  expect(await result.text()).toBe('Upstream audio error (404)')
+})
+
 it('P11 every accepted audio range is bounded, inclusive and equal to a linear byte selection', () => {
   fc.assert(fc.property(fc.integer({ min: 1, max: 100000 }), fc.nat({ max: 200000 }), fc.nat({ max: 200000 }), (size, start, end) => {
     const range = parseAudioRange(`bytes=${start}-${end}`, size)
