@@ -45,6 +45,7 @@ type View = Settings['playerView']
 
 const VIEWS = [['play', '播放'], ['text', '文稿']] as const
 const RATES = [0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2]
+const autoCaptionAttempts = new Set<string>()
 /** 倍速胶囊点一下轮换的档位；更多档位在"···"里 */
 const LOOPS = [['0', '关'], ['1', '1 次'], ['3', '3 次'], ['999', '无限']] as const
 const fmtRate = (r: number) => `${r.toFixed(1)}×`
@@ -754,6 +755,14 @@ export default function Player({ slug }: { slug: string }) {
       setTranscribing(false)
     }
   }, [slug, transcribing, p])
+
+  useEffect(() => {
+    if (!talk?.isCustom || sentences.length > 0 || transcribing) return
+    if (navigator.onLine === false) return
+    if (autoCaptionAttempts.has(slug)) return
+    autoCaptionAttempts.add(slug)
+    void handleGenerateSubtitles()
+  }, [handleGenerateSubtitles, sentences.length, slug, talk?.isCustom, transcribing])
 
   // Quiet failure notice ONLY after automatic recovery fails. No manual translation trigger in normal flow.
   const translationErrorBanner = !settings.hideZh && translationTask?.status === 'failed' ? (
