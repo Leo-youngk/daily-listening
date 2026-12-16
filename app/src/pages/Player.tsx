@@ -391,6 +391,8 @@ export default function Player({ slug }: { slug: string }) {
   const [transcribing, setTranscribing] = useState(false)
   const [transcriptionMode, setTranscriptionMode] = useState<'existing' | 'asr'>('existing')
   const autoCaptionAttempt = useRef<string | null>(null)
+  const autoYoutubeRepairAttempt = useRef<string | null>(null)
+  useEffect(() => { autoYoutubeRepairAttempt.current = null }, [slug])
   const [reconnect, setReconnect] = useState(0)
   useEffect(() => {
     const online = () => { autoCaptionAttempt.current = null; setReconnect(n => n + 1) }
@@ -834,6 +836,16 @@ export default function Player({ slug }: { slug: string }) {
     // must not quietly submit the audio to speech recognition.
     void handleGenerateSubtitles('existing')
   }, [handleGenerateSubtitles, sentences.length, slug, talk?.isCustom, talk?.youtubeId, talk?.canCheckPublishedTranscript, transcribing, reconnect])
+
+  useEffect(() => {
+    if (talk?.slug !== slug || !talk.youtubeId || !talk.transcriptPartial || !sentences.length
+      || !(talk.duration > 0) || transcribing || navigator.onLine === false
+      || autoYoutubeRepairAttempt.current === slug) return
+    // Partial English is already usable. Try the deeper source search once for
+    // this opening, and never make another repair just because captions changed.
+    autoYoutubeRepairAttempt.current = slug
+    void handleGenerateSubtitles('repair')
+  }, [handleGenerateSubtitles, sentences.length, slug, talk, transcribing, reconnect])
 
   // Reading and playback need a short forward buffer, not the whole audio.
   // Closing iOS may suspend work; reopening restores the last saved chunk.

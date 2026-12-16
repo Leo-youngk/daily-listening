@@ -510,6 +510,17 @@ export async function saveCustomEpisodeTranscript(
       savedRecord = existing
       return
     }
+    if (extra?.captionSource === 'rss' && existing.sentences.length && !existing.timestampsUnaligned) {
+      const existingEnd = existing.asrCoveredSec ?? existing.sentences.at(-1)!.end
+      const candidateEnd = extra.asrCoveredSec ?? sentences.at(-1)?.end ?? 0
+      if (extra.timestampsUnaligned || (transcriptPartial &&
+        (existing.captionSource === 'asr' || !existing.transcriptPartial || candidateEnd <= existingEnd))) {
+        // Untimed or incomplete publisher text cannot safely replace timed speech
+        // recognition and its resume cursor. A complete matching track still can.
+        savedRecord = existing
+        return
+      }
+    }
     if (extra?.youtubeId && !shouldUseYoutubeCaptions(sentences, transcriptPartial, existing)) {
       // A successful retry can return a shorter prefix; preserve the useful cues.
       savedRecord = existing

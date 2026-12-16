@@ -12,6 +12,7 @@ const state = vi.hoisted(() => {
   }))
   return {
     activeSlug: 'ui-test' as string | null, hasMetadata: true, playTalk: vi.fn(),
+    getCustomEpisode: vi.fn(), refreshYoutubeEpisodeCaptions: vi.fn(), refreshTalk: vi.fn(),
     time: 1, currentIdx: 0, visible: [0], playing: true, loading: false,
     sentences, scrollToIndex: vi.fn(), seek: vi.fn(),
     talk: { slug: 'ui-test', title: 'UI test', sentences, category: 'bbc6min' },
@@ -22,10 +23,16 @@ vi.mock('../src/store/PlayerContext', () => ({
     talk: state.loading ? null : state.talk, slug: state.activeSlug, playTalk: state.playTalk, manifestReady: true, playing: state.playing, subtitleOffset: 0,
     manifest: state.hasMetadata ? [{ slug: 'ui-test', title: 'UI test', category: 'bbc6min', cover: '/cover-test.jpg' }] : [],
     getSubtitleTime: () => state.time, sentenceAt: (time: number) => Math.min(3, Math.floor(time / 10)),
-    setRate: () => {}, seek: state.seek, toggle: () => {}, loop: 0,
+    registerYoutubeBridge: () => {}, onYoutubeState: () => {},
+    setRate: () => {}, refreshTalk: state.refreshTalk, seek: state.seek, toggle: () => {}, loop: 0,
   }),
   usePlayerPosition: () => ({ currentIdx: state.currentIdx, finished: false }),
   usePlayerClock: () => ({ time: state.time, duration: 40 }),
+}))
+vi.mock('../src/lib/podcasts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/lib/podcasts')>(),
+  getCustomEpisode: state.getCustomEpisode,
+  refreshYoutubeEpisodeCaptions: state.refreshYoutubeEpisodeCaptions,
 }))
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: () => ({
@@ -175,4 +182,26 @@ it('P46 manual transcript scrolling remains in place across generated clock chan
     expect(state.scrollToIndex).toHaveBeenCalledWith(state.currentIdx, { align: 'center', behavior: 'auto' })
     expect(host.querySelector('.player-follow')).toBeNull()
   }), { numRuns: 30 })
+})
+
+it('automatically repairs a known partial YouTube caption source once without discarding the visible rows', async () => {
+  const original = state.talk
+  try {
+    state.talk = { ...original, ...{ isCustom: true, youtubeId: 'abcdefghijk', transcriptPartial: true, duration: 80 } }
+    state.getCustomEpisode.mockResolvedValue({ youtubeId: 'abcdefghijk', sentences: state.sentences, transcriptPartial: true })
+    state.refreshYoutubeEpisodeCaptions.mockResolvedValue(undefined)
+    state.refreshTalk.mockResolvedValue(undefined)
+    await render()
+    expect(state.refreshYoutubeEpisodeCaptions).toHaveBeenCalledExactlyOnceWith('ui-test', true)
+    await render()
+    await paint()
+    await act(async () => window.dispatchEvent(new Event('online')))
+    expect(state.refreshYoutubeEpisodeCaptions).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain('Sentence number 0.')
+  } finally {
+    state.talk = original
+    state.getCustomEpisode.mockReset()
+    state.refreshYoutubeEpisodeCaptions.mockReset()
+    state.refreshTalk.mockReset()
+  }
 })

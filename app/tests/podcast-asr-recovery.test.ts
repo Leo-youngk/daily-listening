@@ -205,3 +205,16 @@ it('distinguishes the provider daily quota from a transient rate limit without s
   await expect(transcribePodcastEpisode({ title: 'Episode', audioUrl: audio })).rejects.toThrow('Quota')
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
+
+it('does not burn more than the requested window on a silent or non-English remote episode', async () => {
+  const next = { byteOffset: 100_000, timeOffset: 30 }
+  const fetcher = vi.fn(async () => Response.json({
+    source: 'asr', partialClip: true, coveredSec: 30, sentences: [], remoteCursor: next,
+  }))
+  vi.stubGlobal('fetch', fetcher)
+  const progress = vi.fn()
+  const result = await transcribePodcastEpisode({ title: 'Silent recording', audioUrl: audio, targetCoveredSec: 30 }, undefined, progress)
+  expect(result).toMatchObject({ partialClip: true, sentences: [], remoteCursor: next })
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(progress).toHaveBeenCalledTimes(1)
+})

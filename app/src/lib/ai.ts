@@ -557,6 +557,6 @@ export async function transcribePodcastEpisode(
       return snapshot
     }
     cursor = usableCursor
-    if (ready && coveredSec >= horizon && mergedSentences.length) return snapshot
+    if (ready && coveredSec >= horizon) return snapshot
   }
 }
