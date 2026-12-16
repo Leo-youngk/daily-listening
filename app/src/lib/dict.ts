@@ -6,6 +6,7 @@
  *   2. 上下文判义 —— 按 词条 + 词序 + 整句哈希 + 模型版本 缓存，同一个词在不同句子里互不复用。
  * 失败结果一律不写长期缓存。
  */
+import { aiRequestHeaders, loadAiProfile } from './ai-settings'
 import type { DictEntry, DictShard, LookupRequest, LookupResult } from './lookup'
 import {
   contextCacheKey,
@@ -154,17 +155,19 @@ function writeCachedSense(key: string, result: LookupResult) {
   }
 }
 
-export function senseCacheKeyOf(req: LookupRequest): string {
-  return contextCacheKey(normalizeTerm(req.word), req.wordIndex, req.sentence, LOOKUP_CACHE_VERSION)
+export function senseCacheKeyOf(req: LookupRequest, profile = loadAiProfile()): string {
+  return contextCacheKey(normalizeTerm(req.word), req.wordIndex, req.sentence, LOOKUP_CACHE_VERSION) + '|' + profile
 }
 
 export async function lookupContext(req: LookupRequest, signal: AbortSignal): Promise<LookupResult> {
   signal.throwIfAborted()
-  const cached = readCachedSense(senseCacheKeyOf(req))
+  const profile = loadAiProfile()
+  const cacheKey = senseCacheKeyOf(req, profile)
+  const cached = readCachedSense(cacheKey)
   if (cached) return cached
   const res = await fetch('/api/lookup', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: aiRequestHeaders(profile),
     body: JSON.stringify(req),
     signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
   })
@@ -176,6 +179,6 @@ export async function lookupContext(req: LookupRequest, signal: AbortSignal): Pr
       contextMeaning: '', explanation: '', otherMeanings: [], source: 'dictionary',
     }
   }
-  if (data.source === 'ai' && data.contextMeaning) writeCachedSense(senseCacheKeyOf(req), data)
+  if (data.source === 'ai' && data.contextMeaning) writeCachedSense(cacheKey, data)
   return data
 }

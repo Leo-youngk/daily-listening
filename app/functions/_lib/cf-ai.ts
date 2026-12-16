@@ -21,6 +21,11 @@ export interface CfEnv {
   GEMINI_API_KEY?: string
   GEMINI_MODEL?: string
   LING_API_KEY?: string
+  /** Dedicated official credentials; never used by legacy/custom base URLs. */
+  LING_OFFICIAL_API_KEY?: string
+  LING_OFFICIAL_MODELS?: string
+  /** Internal request flag, not a request header or a deploy-time setting. */
+  TRANSLATION_FIXED_PROVIDER?: boolean
   TRANSLATION_PROVIDER?: string
   TRANSLATION_API_BASE_URL?: string
   TRANSLATION_MODEL?: string

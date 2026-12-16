@@ -14,6 +14,7 @@ import {
   tokenizeSentence,
 } from '../../src/lib/lookup'
 
+import { generateOfficialText, selectAiProfile } from '../_lib/ai-profile'
 import type { CfPagesContext, CfEnv } from '../_lib/cf-ai'
 import { CF_TEXT_MODEL, extractJsonFromText, generateGeminiText, getEdgeCache, jsonResp, overEdgeRateLimit } from '../_lib/cf-ai'
 
@@ -139,6 +140,8 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     return jsonResp({ error: '缺少 word / sentence，或 word 不在 sentence 中' }, 400)
   }
 
+  const profile = selectAiProfile(request, env)
+  if (profile instanceof Response) return profile
   const origin = new URL(request.url).origin
   const candidates = phraseCandidates(tokens, wordIndex)
   const entries = await loadShards(env, origin, new Set(candidates.map(shardKey)))
@@ -146,7 +149,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   if (!known.includes(word)) known.push(word)
 
   const cacheKey = new Request(
-    `${origin}/__lookup/${LOOKUP_CACHE_VERSION}/${encodeURIComponent(word)}/${wordIndex}/${encodeURIComponent(sentence)}`,
+    `${origin}/__lookup/${LOOKUP_CACHE_VERSION}/${profile.kind === 'ling' ? encodeURIComponent(profile.model) : 'legacy'}/${encodeURIComponent(word)}/${wordIndex}/${encodeURIComponent(sentence)}`,
   )
   const cache = getEdgeCache(context.env)
   const cached = await cache?.match(cacheKey)
@@ -165,11 +168,13 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   ].filter(Boolean).join('\n')
 
   const allowed = new Set(known)
-  const geminiText = await generateGeminiText(env, SYSTEM_PROMPT, userPrompt, {
-    maxTokens: 600, jsonMode: true, timeoutMs: 5_000,
-  })
-  let parsed = parseModelOutput({ response: geminiText }, allowed)
-  if (!parsed && env.AI) {
+  const modelText = profile.kind === 'ling'
+    ? await generateOfficialText(profile, SYSTEM_PROMPT, userPrompt, {
+      maxTokens: 600, json: true, signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
+    }).catch(() => '')
+    : await generateGeminiText(env, SYSTEM_PROMPT, userPrompt, { maxTokens: 600, jsonMode: true, timeoutMs: 5000 })
+  let parsed = parseModelOutput({ response: modelText }, allowed)
+  if (!parsed && profile.kind === 'legacy' && env.AI) {
     const messages = [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: userPrompt },

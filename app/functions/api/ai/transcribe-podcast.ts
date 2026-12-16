@@ -13,6 +13,8 @@ import {
   MAX_TRANSCRIPTION_AUDIO_BYTES as MAX_AUDIO_BYTES,
   TRANSCRIPTION_AUDIO_LIMIT_MESSAGE,
 } from '../../../src/lib/podcast-audio'
+import type { RemoteAsrCursor } from '../../../src/lib/podcast-audio'
+import { completeMp3Frames } from '../../_lib/mp3-frames'
 import type { CfPagesContext } from '../../_lib/cf-ai'
 import {
   CF_WHISPER_MODEL,
@@ -23,7 +25,7 @@ import {
   overEdgeRateLimit,
 } from '../../_lib/cf-ai'
 import { translatePodcastSentences } from '../../_lib/podcast-translation'
-import { parseOfficialTranscript } from '../../_lib/transcript-parser'
+import { parseOfficialTranscript, parseSrtOrVtt } from '../../_lib/transcript-parser'
 
 interface TranscriptResult {
   sentences: Array<{ i: number; start: number; end: number; en: string; zh: string }>
@@ -31,6 +33,11 @@ interface TranscriptResult {
 }
 
 const MAX_OFFICIAL_TRANSCRIPT_BYTES = 2 * 1024 * 1024
+const FIRST_REMOTE_MP3_BYTES = 640 * 1024
+const EARLY_REMOTE_MP3_BYTES = 1024 * 1024
+const NEXT_REMOTE_MP3_BYTES = 3 * 1024 * 1024
+const UPSTREAM_AUDIO_TIMEOUT_MS = 22_000
+const WHISPER_TIMEOUT_MS = 20_000
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = ''
@@ -102,6 +109,9 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   let timeOffset = 0
   let byteOffset = 0
   let nextByteOffset: number | undefined
+  let remoteCursor: RemoteAsrCursor | undefined
+  let remoteDuration = 0
+  let receivedAudioSignal: AbortSignal | undefined
   let transcriptUrl = ''
 
   const contentType = request.headers.get('content-type') || ''
@@ -128,17 +138,21 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         title?: unknown
         transcriptUrl?: unknown
         skipTranslation?: unknown
+        officialOnly?: unknown
         timeOffset?: unknown
         byteOffset?: unknown
+        sourceSize?: unknown
+        audioEtag?: unknown
       }
       title = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : ''
       skipTranslation = body.skipTranslation === true
       timeOffset = typeof body.timeOffset === 'number' && Number.isFinite(body.timeOffset) && body.timeOffset > 0
         ? body.timeOffset
         : 0
-      byteOffset = typeof body.byteOffset === 'number' && Number.isInteger(body.byteOffset) && body.byteOffset > 0
+      byteOffset = typeof body.byteOffset === 'number' && Number.isSafeInteger(body.byteOffset) && body.byteOffset > 0
         ? body.byteOffset
         : 0
+      const officialOnly = body.officialOnly === true
       transcriptUrl = typeof body.transcriptUrl === 'string' ? body.transcriptUrl.trim() : ''
 
       // 1) Official RSS <podcast:transcript> takes precedence over Whisper ASR
@@ -187,6 +201,12 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         }
       }
 
+      if (officialOnly) {
+        return transcriptUrl
+          ? jsonResp({ error: '发布方字幕暂时无法读取，可以重试原字幕；未启动 AI 识别', code: 'publisher_unavailable' }, 503)
+          : jsonResp({ error: '这期暂未找到发布方字幕', code: 'publisher_missing' }, 404)
+      }
+
       if (typeof body.audioBase64 === 'string' && body.audioBase64) {
         const payload = base64AudioPayload(body.audioBase64)
         if (base64AudioTooLarge(payload)) return jsonResp({ error: TRANSCRIPTION_AUDIO_LIMIT_MESSAGE }, 413)
@@ -197,62 +217,86 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
       } else {
         const rawUrl = typeof body.audioUrl === 'string' ? body.audioUrl.trim() : ''
         if (!rawUrl) return jsonResp({ error: '请提供音频地址或本地音频文件' }, 400)
-        const rangeEnd = byteOffset + MAX_AUDIO_BYTES - 1
+        // Small opening MP3 range reaches ASR without downloading many minutes of audio.
+        // Preserve complete container headers for other audio formats.
+        const progressiveMp3 = skipTranslation && /\.mp3(?:$|[?#])/i.test(rawUrl)
+        const maxBytes = !progressiveMp3 ? MAX_AUDIO_BYTES
+          : !byteOffset ? FIRST_REMOTE_MP3_BYTES : timeOffset < 70 ? EARLY_REMOTE_MP3_BYTES : NEXT_REMOTE_MP3_BYTES
+        const rangeEnd = byteOffset + maxBytes - 1
+        const sourceSizeBefore = typeof body.sourceSize === 'number' && body.sourceSize > 0 ? body.sourceSize : undefined
+        const etagBefore = typeof body.audioEtag === 'string' && body.audioEtag.length <= 200 ? body.audioEtag : undefined
+        const audioTimeout = AbortSignal.timeout(UPSTREAM_AUDIO_TIMEOUT_MS)
+        receivedAudioSignal = audioTimeout
         const upstream = await fetchPublicHttpUrl(rawUrl, {
           headers: {
             'User-Agent': 'DailyListeningPodcastClient/1.0',
             Range: `bytes=${byteOffset}-${rangeEnd}`,
           },
-          signal: request.signal,
+          signal: AbortSignal.any([request.signal, audioTimeout]),
         }, env)
         if (!upstream.ok) {
           return jsonResp({ error: `音频源拉取失败（HTTP ${upstream.status}）` }, 502)
         }
-        if (byteOffset > 0 && upstream.status !== 206) {
-          return jsonResp({ error: '该音频源不支持分段续传（未返回 Range 分片）' }, 422)
+        const range = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(upstream.headers.get('content-range') ?? '')
+        if ((byteOffset > 0 || upstream.status === 206) &&
+          (upstream.status !== 206 || !range || Number(range[1]) !== byteOffset)) {
+          await upstream.body?.cancel().catch(() => {})
+          return jsonResp({ error: '音频源没有返回指定的分段，已保留已有字幕' }, 422)
+        }
+        const totalSize = range && range[3] !== '*' ? Number(range[3]) : Number(upstream.headers.get('content-length'))
+        const sourceSize = Number.isFinite(totalSize) && totalSize > 0 && (range?.[3] !== '*') ? totalSize : undefined
+        const etag = upstream.headers.get('etag')?.slice(0, 200)
+        if ((sourceSizeBefore && sourceSize && sourceSizeBefore !== sourceSize) || (etagBefore && etag && etagBefore !== etag)) {
+          await upstream.body?.cancel().catch(() => {})
+          return jsonResp({ error: '播客音频版本发生变化，已保留原字幕，未混合不同时间轴' }, 409)
         }
         mimeType = audioMimeType(upstream.headers.get('content-type')?.split(';')[0].trim())
         if (byteOffset > 0 && mimeType !== 'audio/mpeg') {
+          await upstream.body?.cancel().catch(() => {})
           return jsonResp({ error: '当前容器格式（非 MP3）暂不支持按字节分段续传，建议导出本地音频后转写' }, 422)
         }
 
         const stream = upstream.body?.getReader()
         if (!stream) return jsonResp({ error: '音频数据无效或为空' }, 400)
-        const buffer = new Uint8Array(MAX_AUDIO_BYTES)
+        const buffer = new Uint8Array(maxBytes)
         let offset = 0
         try {
-          while (offset < MAX_AUDIO_BYTES) {
+          while (offset < maxBytes) {
             const { done, value } = await stream.read()
             if (done) break
-            const chunk = value.subarray(0, MAX_AUDIO_BYTES - offset)
+            const chunk = value.subarray(0, maxBytes - offset)
             buffer.set(chunk, offset)
             offset += chunk.length
           }
         } finally {
           await stream.cancel().catch(() => {})
         }
-        let slice = buffer.subarray(0, offset)
-        if (byteOffset > 0 && mimeType === 'audio/mpeg') {
-          const syncOffset = findMp3FrameSyncOffset(slice)
-          if (syncOffset > 0 && syncOffset < slice.byteLength - 1024) {
-            slice = slice.subarray(syncOffset)
-          }
-        }
-        audioBytes = slice
-
-        const contentRangeTotal = Number(upstream.headers.get('content-range')?.split('/')[1])
-        const contentLength = Number(upstream.headers.get('content-length'))
-        const sourceSize = Number.isFinite(contentRangeTotal) && contentRangeTotal > 0
-          ? contentRangeTotal
-          : (byteOffset === 0 && Number.isFinite(contentLength) ? contentLength : 0)
+        const slice = buffer.subarray(0, offset)
         const endPosition = byteOffset + offset
-        partialClip = (sourceSize > 0 && endPosition < sourceSize) || (!sourceSize && offset === MAX_AUDIO_BYTES)
-        if (partialClip && mimeType === 'audio/mpeg' && offset >= 4096) {
-          nextByteOffset = endPosition
+        partialClip = sourceSize ? endPosition < sourceSize : offset === maxBytes
+        const frames = mimeType === 'audio/mpeg' ? completeMp3Frames(slice) : undefined
+        if (frames) {
+          audioBytes = slice.subarray(frames.start, frames.end)
+          remoteDuration = frames.seconds
+          if (partialClip && upstream.status === 206) {
+            nextByteOffset = byteOffset + frames.end
+            remoteCursor = {
+              byteOffset: nextByteOffset,
+              timeOffset: timeOffset + frames.seconds,
+              sourceSize: sourceSize ?? sourceSizeBefore,
+              etag: etag ?? etagBefore,
+            }
+          }
+        } else if (partialClip || byteOffset > 0) {
+          return jsonResp({ error: '无法校准这段音频的时间轴，已保留现有字幕' }, 422)
+        } else {
+          // A complete, short file can still be decoded by Whisper directly.
+          audioBytes = slice
         }
       }
     }
   } catch (err) {
+    if (receivedAudioSignal?.aborted) return jsonResp({ error: '音频源响应过慢，已保留现有字幕，请重试' }, 504)
     return jsonResp({ error: err instanceof Error ? err.message : '音频读取失败' }, 400)
   }
 
@@ -334,30 +378,44 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
   }
 
   try {
-    const whisperOut = await env.AI.run(CF_WHISPER_MODEL, {
+    request.signal.throwIfAborted()
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    const modelCall = env.AI.run(CF_WHISPER_MODEL, {
       audio: uint8ToBase64(audioBytes),
       language: 'en',
       task: 'transcribe',
-    }) as {
+    })
+    const timeoutResult = Symbol('asr-timeout')
+    const result = await Promise.race([modelCall, new Promise(resolve => {
+      timeout = setTimeout(() => resolve(timeoutResult), WHISPER_TIMEOUT_MS)
+    })]).finally(() => { if (timeout) clearTimeout(timeout) })
+    if (result === timeoutResult) return jsonResp({ error: '英文识别暂时超时，已保留现有字幕，请重试' }, 504)
+    const whisperOut = result as {
       text?: string
+      vtt?: string
       segments?: Array<{ start?: number; end?: number; text?: string }>
     }
 
-    const rawSegments = (whisperOut.segments ?? [])
-      .filter(s => typeof s.text === 'string' && s.text.trim())
+    const segments = (whisperOut.segments ?? []).filter(s =>
+      typeof s.text === 'string' && s.text.trim() && typeof s.start === 'number' && Number.isFinite(s.start) &&
+      typeof s.end === 'number' && Number.isFinite(s.end) && s.end > s.start,
+    )
+    const rawSegments = (segments.length ? segments : typeof whisperOut.vtt === 'string'
+      ? parseSrtOrVtt(whisperOut.vtt).map(s => ({ start: s.start, end: s.end, text: s.en }))
+      : []).filter(s => !remoteDuration || s.start! < remoteDuration)
 
-    if (!rawSegments.length && !whisperOut.text?.trim()) {
+    if (!rawSegments.length && !whisperOut.text?.trim() && !remoteCursor) {
       return jsonResp({ error: '未能从音频中识别出清晰英文语音' }, 422)
     }
 
     // Never fabricate fake 4-second timestamps when Whisper omits segment timings.
-    const hasRealTimestamps = rawSegments.some(s => typeof s.start === 'number' && Number.isFinite(s.start))
-    const timestampsUnaligned = !hasRealTimestamps
+    const hasRealTimestamps = rawSegments.length > 0
+    const timestampsUnaligned = !hasRealTimestamps && Boolean(whisperOut.text?.trim())
 
     const enList = rawSegments.length
       ? rawSegments.map((s, i) => {
         const localStart = typeof s.start === 'number' && Number.isFinite(s.start) ? Math.max(0, s.start) : 0
-        const localEnd = typeof s.end === 'number' && Number.isFinite(s.end) ? Math.max(localStart, s.end) : localStart
+        const localEnd = typeof s.end === 'number' && Number.isFinite(s.end) ? Math.max(localStart, Math.min(s.end, remoteDuration || Infinity)) : localStart
         return {
           i,
           start: hasRealTimestamps ? Number((timeOffset + localStart).toFixed(2)) : Number(timeOffset.toFixed(2)),
@@ -365,16 +423,15 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
           en: (s.text ?? '').trim(),
         }
       })
-      : whisperOut.text!.split(/(?<=[.!?])\s+/).filter(Boolean).map((en, i) => ({
+      : (whisperOut.text ?? '').split(/(?<=[.!?])\s+/).filter(Boolean).map((en, i) => ({
         i,
         start: Number(timeOffset.toFixed(2)),
         end: Number(timeOffset.toFixed(2)),
         en: en.trim(),
       }))
 
-    const coveredSec = hasRealTimestamps
-      ? (enList[enList.length - 1]?.end ?? timeOffset)
-      : timeOffset
+    const coveredSec = remoteDuration ? timeOffset + remoteDuration
+      : hasRealTimestamps ? (enList[enList.length - 1]?.end ?? timeOffset) : timeOffset
 
     if (skipTranslation) {
       return jsonResp({
@@ -383,6 +440,7 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
         partialClip,
         timestampsUnaligned,
         nextByteOffset,
+        remoteCursor,
         coveredSec,
         source: 'asr',
       })

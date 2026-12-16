@@ -12,6 +12,7 @@
  * - Idempotent triggers, hideZh pause/resume, online/visibility recovery, 429 Retry-After,
  *   exponential backoff, provider circuit-breaker, and strict cross-episode isolation.
  */
+import { aiRequestHeaders, AI_PROFILE_STORAGE, AI_PROFILE_CHANGE } from './ai-settings'
 import type { Sentence } from './types'
 import { sentenceAt } from './timeline'
 import {
@@ -349,6 +350,8 @@ export class TranslationScheduler {
     if (this.envHooksAttached) {
       window.addEventListener('online', this.handleOnline)
       window.addEventListener('offline', this.handleOffline)
+      window.addEventListener(AI_PROFILE_CHANGE, this.handleProfileChange)
+      window.addEventListener('storage', this.handleProfileChange)
       document.addEventListener('visibilitychange', this.handleVisibility)
       window.addEventListener('pageshow', this.handleVisibility)
     }
@@ -358,6 +361,8 @@ export class TranslationScheduler {
     if (this.envHooksAttached && typeof window !== 'undefined') {
       window.removeEventListener('online', this.handleOnline)
       window.removeEventListener('offline', this.handleOffline)
+      window.removeEventListener(AI_PROFILE_CHANGE, this.handleProfileChange)
+      window.removeEventListener('storage', this.handleProfileChange)
       document.removeEventListener('visibilitychange', this.handleVisibility)
       window.removeEventListener('pageshow', this.handleVisibility)
     }
@@ -369,6 +374,26 @@ export class TranslationScheduler {
     this.activeBatches.clear()
     this.tasks.clear()
     this.snapshotCache.clear()
+  }
+
+  private handleProfileChange = (event: Event) => {
+    if (event.type === 'storage' && (event as StorageEvent).key !== AI_PROFILE_STORAGE) return
+    this.rateLimitedUntil = 0
+    this.circuitOpenUntil = 0
+    this.consecutiveProviderFailures = 0
+    // Abort stale requests without dropping completed lines; then use the new profile.
+    for (const task of this.tasks.values()) {
+      if (task.status === 'completed' || task.status === 'cancelled') continue
+      this.abortBatchesForEpisode(task.episodeId, true)
+      task.failedIds.clear()
+      task.retryCountBySentence.clear()
+      task.nextRetryAt = 0
+      task.error = null
+      task.retryable = true
+      this.recomputeStatus(task)
+      this.notify(task)
+    }
+    this.pump()
   }
 
   private handleOnline = () => {
@@ -448,6 +473,21 @@ export class TranslationScheduler {
 
     const revision = computeSourceRevision(sentences)
     let task = this.tasks.get(episodeId)
+    // A progressive ASR chunk can append captions while the previous first line is
+    // still translating. Same ID + source text prefix means those batches remain
+    // valid. Profile changes separately abort outstanding work before rescheduling.
+    const extendsPrefix = task && task.status !== 'cancelled' && sentences.length > task.sentences.length
+      && task.sentences.every((line, index) => line.i === sentences[index].i && line.en === sentences[index].en)
+    if (task && extendsPrefix) {
+      task.sentences = sentences
+      task.sourceRevision = revision
+      task.sentenceById = new Map(sentences.map(line => [line.i, line]))
+      task.indexById = new Map(sentences.map((line, index) => [line.i, index]))
+      for (const [id] of getCachedTranslationsSync(episodeId, sentences)) task.translatedIds.add(id)
+      task.updatedAt = Date.now()
+      this.recomputeStatus(task)
+      this.notify(task)
+    }
     const needsNewStructure = !task || task.sourceRevision !== revision || task.status === 'cancelled'
 
     if (needsNewStructure) {
@@ -879,10 +919,7 @@ export class TranslationScheduler {
       const response = await Promise.race([
         this.fetchImpl('/api/ai/translate-podcast', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'text/event-stream',
-          },
+          headers: aiRequestHeaders(undefined, { Accept: 'text/event-stream' }),
           signal: batch.controller.signal,
           body: JSON.stringify({
             title: task.title,
@@ -923,7 +960,7 @@ export class TranslationScheduler {
           const writes = []
           for (const row of json.sentences ?? []) {
             const target = task.sentenceById.get(row.i)
-            if (!target || !isValidTranslationText(row.zh)) continue
+            if (!target || !batch.sentenceIds.includes(row.i) || !isValidTranslationText(row.zh)) continue
             receivedIds.add(row.i)
             writes.push({
               sentenceId: row.i,
@@ -1055,7 +1092,7 @@ export class TranslationScheduler {
         const sentenceId = Number(payload.sentenceId ?? payload.i)
         const translation = String(payload.translation ?? payload.zh ?? '')
         const target = task.sentenceById.get(sentenceId)
-        if (!target || !isValidTranslationText(translation) || receivedIds.has(sentenceId)) return
+        if (!target || !batch.sentenceIds.includes(sentenceId) || !isValidTranslationText(translation) || receivedIds.has(sentenceId)) return
         receivedIds.add(sentenceId)
         await this.commitReceivedSentences(task, batch, [{
           sentenceId,

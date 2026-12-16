@@ -1,3 +1,4 @@
+import type { RemoteAsrCursor } from './podcast-audio'
 /**
  * 外部播客站内搜索、RSS/链接解析、本地音频导入与 IndexedDB 持久化。
  * 所有外部音频均通过同源 /api/podcasts/audio-proxy 流式转发，彻底规避浏览器 CORS 限制并支持 Range 拖动。
@@ -188,6 +189,8 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
     originalAudioUrl: ep.audioUrl || undefined,
     hasTranscript: ep.sentences.length > 0,
     transcriptPartial: ep.transcriptPartial,
+    asrCoveredSec: ep.asrCoveredSec,
+    canCheckPublishedTranscript: Boolean(ep.transcriptUrl || (ep.feedUrl && ep.feedUrl !== ep.audioUrl)),
     timestampsUnaligned: ep.timestampsUnaligned,
     youtubeId: ep.youtubeId,
     captionSource: ep.captionSource,
@@ -197,6 +200,14 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
 export async function listCustomEpisodes(): Promise<CustomEpisodeRecord[]> {
   if (typeof indexedDB === 'undefined') return []
   return db.customEpisodes.orderBy('addedAt').reverse().toArray()
+}
+
+/** Only reuse publisher-declared transcripts for the exact imported enclosure. */
+export async function findPublishedEpisodeTranscript(episode: CustomEpisodeRecord, signal: AbortSignal): Promise<string | undefined> {
+  if (episode.transcriptUrl) return episode.transcriptUrl
+  if (!episode.feedUrl || !episode.audioUrl || episode.feedUrl === episode.audioUrl) return
+  const feed = await fetchPodcastFeed(episode.feedUrl, signal)
+  return feed.episodes.find(item => item.audioUrl.trim() === episode.audioUrl.trim())?.transcriptUrl
 }
 
 export async function getCustomEpisode(slug: string): Promise<CustomEpisodeRecord | undefined> {
@@ -460,6 +471,7 @@ export interface SaveTranscriptExtra {
   captionSource?: CustomEpisodeRecord['captionSource']
   timestampsUnaligned?: boolean
   asrCoveredSec?: number
+  asrRemoteCursor?: RemoteAsrCursor | null
 }
 
 /**
@@ -556,6 +568,7 @@ export async function saveCustomEpisodeTranscript(
       timestampsUnaligned: extra?.timestampsUnaligned ?? existing.timestampsUnaligned,
       captionSource: extra?.captionSource ?? existing.captionSource,
       asrCoveredSec: extra?.asrCoveredSec ?? existing.asrCoveredSec,
+      asrRemoteCursor: extra?.asrRemoteCursor === null ? undefined : extra?.asrRemoteCursor ?? existing.asrRemoteCursor,
       sourceRevision,
       updatedAt: now,
     }

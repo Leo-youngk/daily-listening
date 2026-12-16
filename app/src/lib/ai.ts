@@ -2,7 +2,9 @@
  * AI 客户端层：L1 内存 LRU + L2 IndexedDB（aiCache）双层持久化缓存 + SSE 低延迟流式解析。
  * 所有模型请求均经由同源服务端转发，客户端不接触服务端密钥。
  */
+import { aiRequestHeaders, loadAiProfile } from './ai-settings'
 import { MAX_TRANSCRIPTION_AUDIO_BYTES, TRANSCRIPTION_AUDIO_LIMIT_MESSAGE } from './podcast-audio'
+import type { RemoteAsrCursor } from './podcast-audio'
 import { mergeTranscriptSegments, segmentAudioBlob } from './audio-segmenter'
 import { db } from './db'
 import type { SentenceClauseNote } from './db'
@@ -113,7 +115,8 @@ export async function explainSentenceStream(
   signal?: AbortSignal,
 ): Promise<SentenceExplanation> {
   const cleanSentence = req.sentence.trim()
-  const cacheKey = await contentCacheKey('explain-v2', { ...req, sentence: cleanSentence })
+  const profile = loadAiProfile()
+  const cacheKey = await contentCacheKey('explain-v3', { profile, ...req, sentence: cleanSentence })
   const cached = await getCached<SentenceExplanation>(cacheKey)
   if (cached) {
     onUpdate(cached, '')
@@ -122,7 +125,7 @@ export async function explainSentenceStream(
 
   const res = await fetch('/api/ai/explain-sentence', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: aiRequestHeaders(profile),
     body: JSON.stringify({ ...req, sentence: cleanSentence, stream: true }),
     signal,
   })
@@ -189,7 +192,8 @@ export async function extractChapterVocab(
   req: { text: string; chapterTitle?: string; knownWords: string[]; limit?: number },
   signal?: AbortSignal,
 ): Promise<ExtractedVocabItem[]> {
-  const cacheKey = await contentCacheKey('vocab-v2', { ...req, knownWords: [...new Set(req.knownWords.map(w => w.toLowerCase()))].sort() })
+  const profile = loadAiProfile()
+  const cacheKey = await contentCacheKey('vocab-v3', { profile, ...req, knownWords: [...new Set(req.knownWords.map(w => w.toLowerCase()))].sort() })
   const knownSet = new Set(req.knownWords.map(w => w.toLowerCase()))
   const cached = await getCached<ExtractedVocabItem[]>(cacheKey)
   if (cached) {
@@ -198,7 +202,7 @@ export async function extractChapterVocab(
 
   const res = await fetch('/api/ai/extract-vocab', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: aiRequestHeaders(profile),
     body: JSON.stringify(req),
     signal,
   })
@@ -218,6 +222,7 @@ export async function translatePodcastTranscript(
   signal?: AbortSignal,
   onProgress?: (result: { sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }) => Promise<void> | void,
 ): Promise<{ sentences: Sentence[]; keywords: Keyword[]; partialClip?: boolean }> {
+  const profile = loadAiProfile()
   const pending = req.sentences.filter(sentence => !sentence.zh?.trim())
   if (!pending.length) return req
   type BatchResult = { sentences?: Sentence[]; keywords?: Keyword[] }
@@ -240,13 +245,13 @@ export async function translatePodcastTranscript(
       const index = next++
       const group = groups[index]
       signal?.throwIfAborted()
-      const key = await contentCacheKey('podcast-zh-v2', { title: req.title, sentences: group.map(({ i, en }) => ({ i, en })) })
+      const key = await contentCacheKey('podcast-zh-v3', { profile, title: req.title, sentences: group.map(({ i, en }) => ({ i, en })) })
       let data = await getCached<BatchResult>(key)
       for (let attempt = 0; !data && attempt < 2; attempt++) {
         let retryable = true
         try {
           const response = await fetch('/api/ai/translate-podcast', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            method: 'POST', headers: aiRequestHeaders(profile),
             body: JSON.stringify({ title: req.title, includeKeywords: index === 0 && !req.keywords.length, sentences: group.map(({ i, start, end, en }) => ({ i, start, end, en })) }),
             signal,
           })
@@ -287,7 +292,9 @@ export interface TranscribePodcastRequest {
   title: string
   duration?: number
   transcriptUrl?: string
+  officialOnly?: boolean
   resumeFromSec?: number
+  remoteCursor?: RemoteAsrCursor
   existingSentences?: Sentence[]
 }
 
@@ -298,6 +305,7 @@ export interface TranscribePodcastResponse {
   timestampsUnaligned?: boolean
   coveredSec?: number
   nextByteOffset?: number
+  remoteCursor?: RemoteAsrCursor
   source?: 'official' | 'asr'
 }
 
@@ -314,17 +322,24 @@ async function postTranscribeChunk(
   payload: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<TranscribePodcastResponse> {
-  const res = await fetch('/api/ai/transcribe-podcast', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal,
-  })
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string }
-    throw new Error(err.error || 'AI 字幕生成失败，请稍后重试')
+  const deadline = AbortSignal.timeout(55_000)
+  const chunkSignal = signal ? AbortSignal.any([signal, deadline]) : deadline
+  try {
+    const res = await fetch('/api/ai/transcribe-podcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: chunkSignal,
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: `请求失败 (${res.status})` })) as { error?: string }
+      throw new Error(err.error || 'AI 字幕生成失败，请稍后重试')
+    }
+    return await res.json() as TranscribePodcastResponse
+  } catch (error) {
+    if (deadline.aborted && !signal?.aborted) throw new Error('英文字幕识别超时，已保留现有字幕，可重试')
+    throw error
   }
-  return res.json() as Promise<TranscribePodcastResponse>
 }
 
 /**
@@ -340,6 +355,13 @@ export async function transcribePodcastEpisode(
   onProgress?: (partial: TranscribePodcastResponse) => Promise<void> | void,
 ): Promise<TranscribePodcastResponse> {
   signal?.throwIfAborted()
+
+  if (req.officialOnly) return postTranscribeChunk({
+    title: req.title,
+    transcriptUrl: req.transcriptUrl,
+    officialOnly: true,
+    skipTranslation: true,
+  }, signal)
 
   // 1) Local audio blob: segment safely if large so 60-120 min files never hit the 14 MiB Worker cap
   if (req.audioBlob) {
@@ -407,59 +429,65 @@ export async function transcribePodcastEpisode(
     }
   }
 
-  // 2) Remote audio URL (tries official RSS transcriptUrl first inside the endpoint, then Whisper ASR)
-  let mergedSentences: Sentence[] = req.existingSentences ? [...req.existingSentences] : []
-  let coveredSec = req.resumeFromSec ?? 0
-  let byteOffset = 0
-  let timestampsUnaligned = false
-  let partialClip = false
-  let source: 'official' | 'asr' | undefined
+  // Remote MP3 resume uses a persisted byte-and-time pair. The last spoken
+  // cue is not the end of the audio segment (silence/ads may follow it).
+  let cursor = req.remoteCursor
+  const legacyCoverage = !cursor && req.existingSentences?.length
+    ? Math.max(req.resumeFromSec ?? 0, req.existingSentences.at(-1)?.end ?? 0)
+    : 0
+  let mergedSentences: Sentence[] = cursor ? [...(req.existingSentences ?? [])] : []
+  let coveredSec = cursor?.timeOffset ?? 0
+  let timestampsUnaligned = cursor ? mergedSentences.some(s => s.start === s.end) : false
+  let snapshot: TranscribePodcastResponse = {
+    sentences: mergedSentences, keywords: [], partialClip: true, timestampsUnaligned, coveredSec,
+    remoteCursor: cursor,
+  }
 
-  // Cap sequential remote chunks per user invocation to avoid hitting edge rate limits unexpectedly
-  const MAX_REMOTE_CHUNKS_PER_RUN = 4
+  // Limits by invocation, not by episode. A 25-minute MP3 normally completes
+  // in one run, and longer/failing jobs can continue from the saved checkpoint.
+  const MAX_REMOTE_CHUNKS_PER_RUN = 16
   for (let chunkIdx = 0; chunkIdx < MAX_REMOTE_CHUNKS_PER_RUN; chunkIdx++) {
     signal?.throwIfAborted()
     const part = await postTranscribeChunk({
       audioUrl: req.audioUrl,
-      transcriptUrl: chunkIdx === 0 && coveredSec === 0 ? req.transcriptUrl : undefined,
+      transcriptUrl: chunkIdx === 0 && !cursor ? req.transcriptUrl : undefined,
       title: req.title,
       duration: req.duration,
-      timeOffset: coveredSec,
-      byteOffset,
+      timeOffset: cursor?.timeOffset ?? 0,
+      byteOffset: cursor?.byteOffset ?? 0,
+      sourceSize: cursor?.sourceSize,
+      audioEtag: cursor?.etag,
       skipTranslation: true,
     }, signal)
-
-    source = part.source ?? source
+    signal?.throwIfAborted()
     mergedSentences = mergeTranscriptSegments(mergedSentences, part.sentences)
-    timestampsUnaligned = timestampsUnaligned || Boolean(part.timestampsUnaligned)
-    if (part.coveredSec && part.coveredSec > coveredSec) {
-      coveredSec = part.coveredSec
-    }
-    partialClip = Boolean(part.partialClip)
-
-    const snapshot: TranscribePodcastResponse = {
+    timestampsUnaligned ||= Boolean(part.timestampsUnaligned)
+    coveredSec = Math.max(coveredSec, part.coveredSec ?? 0)
+    const next = part.remoteCursor
+    const usableCursor = next && Number.isFinite(next.timeOffset) && next.timeOffset > (cursor?.timeOffset ?? 0) &&
+      Number.isSafeInteger(next.byteOffset) && next.byteOffset > (cursor?.byteOffset ?? 0) ? next : undefined
+    snapshot = {
       sentences: mergedSentences,
       keywords: part.keywords ?? [],
-      partialClip,
+      partialClip: Boolean(part.partialClip),
       timestampsUnaligned,
       coveredSec,
-      nextByteOffset: part.nextByteOffset,
-      source,
+      nextByteOffset: usableCursor?.byteOffset,
+      remoteCursor: usableCursor,
+      source: part.source,
     }
-    if (onProgress) await onProgress(snapshot)
-
-    if (!partialClip || !part.nextByteOffset || part.source === 'official') {
+    // Keep a legacy prefix available until a fresh, correctly aligned pass
+    // covers it. Continue the fresh pass in memory, never append time-shifted duplicates.
+    const ready = !legacyCoverage || coveredSec >= legacyCoverage || part.source === 'official'
+    if (ready && onProgress) await onProgress(snapshot)
+    if (!part.partialClip || !usableCursor || part.source === 'official') {
+      if (!ready) throw new Error('这次未能补全现有字幕，已保留原字幕，可稍后重试')
+      if (!mergedSentences.length) throw new Error('本次未识别到清晰英文，可稍后重试')
       return snapshot
     }
-    byteOffset = part.nextByteOffset
+    cursor = usableCursor
   }
-
-  return {
-    sentences: mergedSentences,
-    keywords: [],
-    partialClip,
-    timestampsUnaligned,
-    coveredSec,
-    source,
-  }
+  if (coveredSec < legacyCoverage) throw new Error('这次未能补全现有字幕，已保留原字幕，可稍后重试')
+  if (!mergedSentences.length) throw new Error('目前尚未识别到英文，已保存进度，可继续识别')
+  return snapshot
 }

@@ -35,7 +35,7 @@ import { showName } from '../lib/types'
 import SentenceAiSheet from '../components/SentenceAiSheet'
 import type { SentenceTarget } from '../components/SentenceAiSheet'
 import { transcribePodcastEpisode } from '../lib/ai'
-import { getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
+import { findPublishedEpisodeTranscript, getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
 import YouTubeEmbed from '../components/YouTubeEmbed'
 import { resolveSentenceZh, useEpisodeTranslations } from '../hooks/useEpisodeTranslations'
 
@@ -385,6 +385,7 @@ export default function Player({ slug }: { slug: string }) {
   const [dict, setDict] = useState<DictTarget | null>(null)
   const [sentenceTarget, setSentenceTarget] = useState<SentenceTarget | null>(null)
   const [transcribing, setTranscribing] = useState(false)
+  const [transcriptionMode, setTranscriptionMode] = useState<'existing' | 'asr'>('existing')
   const autoCaptionAttempt = useRef<string | null>(null)
   const [reconnect, setReconnect] = useState(0)
   useEffect(() => {
@@ -393,6 +394,15 @@ export default function Player({ slug }: { slug: string }) {
     return () => window.removeEventListener('online', online)
   }, [])
   const [transcribeError, setTranscribeError] = useState<string | null>(null)
+  const transcriptionAbort = useRef<AbortController | null>(null)
+  useEffect(() => {
+    setTranscribing(false)
+    setTranscribeError(null)
+    return () => {
+      transcriptionAbort.current?.abort()
+      transcriptionAbort.current = null
+    }
+  }, [slug])
   const [showSettings, setShowSettings] = useState(false)
   const [showWords, setShowWords] = useState(false)
   const [scrubbing, setScrubbing] = useState(false)
@@ -722,53 +732,88 @@ export default function Player({ slug }: { slug: string }) {
 
   // Load missing English captions or retry an incomplete caption/transcription.
   // Once English sentences are saved, TranslationScheduler automatically streams Chinese without manual clicks.
-  const handleGenerateSubtitles = useCallback(async () => {
-    if (transcribing) return
+  const handleGenerateSubtitles = useCallback(async (mode: 'existing' | 'asr' = 'asr') => {
+    if (transcriptionAbort.current) return
+    const controller = new AbortController()
+    transcriptionAbort.current = controller
+    setTranscriptionMode(mode)
     setTranscribing(true)
     setTranscribeError(null)
     try {
       const ep = await getCustomEpisode(slug)
       if (!ep) throw new Error('未找到导入播客记录')
+      controller.signal.throwIfAborted()
       if (ep.youtubeId) {
         if (!ep.sentences.length || ep.transcriptPartial) await refreshYoutubeEpisodeCaptions(slug)
         await p.refreshTalk(slug)
         return
       }
+      let publishedUrl = ep.transcriptUrl
+      if (mode === 'existing') {
+        try {
+          publishedUrl = await findPublishedEpisodeTranscript(ep, controller.signal)
+        } catch (error) {
+          if (controller.signal.aborted) throw error
+          throw new Error('播客源暂时无法检查原字幕，可重试；未启动 AI 识别')
+        }
+        if (!publishedUrl) {
+          setTranscribeError('当前未找到发布方提供的字幕。需要时，可用 AI 识别这段音频。')
+          return
+        }
+      }
+      let lastSaved = false
       const result = await transcribePodcastEpisode({
         audioUrl: ep.audioUrl || undefined,
         audioBlob: ep.localAudioBlob,
         mimeType: ep.localAudioMime,
         title: ep.title,
         duration: ep.duration,
-        transcriptUrl: ep.transcriptUrl,
+        transcriptUrl: publishedUrl,
+        officialOnly: mode === 'existing',
         resumeFromSec: ep.asrCoveredSec,
+        remoteCursor: ep.asrRemoteCursor,
         existingSentences: ep.sentences,
-      }, undefined, async partial => {
-        await saveCustomEpisodeTranscript(slug, partial.sentences, partial.keywords, partial.partialClip, {
+      }, controller.signal, async partial => {
+        controller.signal.throwIfAborted()
+        const saved = await saveCustomEpisodeTranscript(slug, partial.sentences, partial.keywords, partial.partialClip, {
           timestampsUnaligned: partial.timestampsUnaligned,
           asrCoveredSec: partial.coveredSec,
+          asrRemoteCursor: partial.remoteCursor ?? null,
+          isCurrent: () => !controller.signal.aborted,
+          captionSource: partial.source === 'official' ? 'rss' : 'asr',
         })
+        lastSaved = Boolean(saved && !partial.partialClip)
         await p.refreshTalk(slug)
       })
+      controller.signal.throwIfAborted()
+      if (lastSaved) return
       await saveCustomEpisodeTranscript(slug, result.sentences, result.keywords, result.partialClip, {
         timestampsUnaligned: result.timestampsUnaligned,
         asrCoveredSec: result.coveredSec,
+        asrRemoteCursor: result.remoteCursor ?? null,
+        isCurrent: () => !controller.signal.aborted,
+        captionSource: result.source === 'official' ? 'rss' : 'asr',
       })
       await p.refreshTalk(slug)
     } catch (err) {
-      setTranscribeError(err instanceof Error ? err.message : 'AI 生成字幕失败，请稍后重试')
+      if (!controller.signal.aborted) setTranscribeError(err instanceof Error ? err.message : 'AI 生成字幕失败，请稍后重试')
     } finally {
-      setTranscribing(false)
+      if (transcriptionAbort.current === controller) {
+        transcriptionAbort.current = null
+        setTranscribing(false)
+      }
     }
-  }, [slug, transcribing, p])
+  }, [slug, p])
 
   useEffect(() => {
     if (!talk?.isCustom || sentences.length > 0 || transcribing) return
-    if (navigator.onLine === false) return
-    if (autoCaptionAttempt.current === slug) return
+    if (!talk.youtubeId && !talk.canCheckPublishedTranscript) return
+    if (navigator.onLine === false || autoCaptionAttempt.current === slug) return
     autoCaptionAttempt.current = slug
-    void handleGenerateSubtitles()
-  }, [handleGenerateSubtitles, sentences.length, slug, talk?.isCustom, transcribing, reconnect])
+    // Automatic lookup is source-only: an absent track or a transient error
+    // must not quietly submit the audio to speech recognition.
+    void handleGenerateSubtitles('existing')
+  }, [handleGenerateSubtitles, sentences.length, slug, talk?.isCustom, talk?.youtubeId, talk?.canCheckPublishedTranscript, transcribing, reconnect])
 
   // Quiet failure notice ONLY after automatic recovery fails. No manual translation trigger in normal flow.
   const translationErrorBanner = !settings.hideZh && translationTask?.status === 'failed' ? (
@@ -780,7 +825,7 @@ export default function Player({ slug }: { slug: string }) {
 
   const openText = useCallback(() => updateSettings({ playerView: 'text' }), []) // eslint-disable-line react-hooks/exhaustive-deps
   const nowIdx = sentences[position.currentIdx] ? position.currentIdx : 0
-  const outsideCaptionCoverage = !!(talk?.youtubeId && talk.transcriptPartial && sentences.length && position.currentIdx < 0)
+  const outsideCaptionCoverage = !!(talk?.transcriptPartial && !talk.timestampsUnaligned && sentences.length && position.currentIdx < 0)
   const nowSentence = outsideCaptionCoverage ? undefined : sentences[nowIdx]
   const nowSentenceZh = nowSentence ? resolveSentenceZh(nowSentence, streamedTranslations) : ''
   const close = () => goBack('/programs')
@@ -807,13 +852,18 @@ export default function Player({ slug }: { slug: string }) {
       {displayTalk?.captionSource === 'publisher' && (
         <p className="player-notice">节目官方文稿 · 按段落时间同步</p>
       )}
+      {displayTalk?.captionSource === 'rss' && (
+        <p className="player-notice">发布方文稿</p>
+      )}
       {displayTalk?.timestampsUnaligned && (
         <p className="player-notice">当前文稿暂无精确时间轴，可对照收听</p>
       )}
       {displayTalk?.transcriptPartial && (
         <div className="player-notice">
           <div className="flex items-center justify-between gap-2">
-            <span>{displayTalk.youtubeId ? '当前仅获取到部分英文字幕' : 'AI 字幕仅覆盖音频前段'}</span>
+            <span>{displayTalk.youtubeId ? '当前仅获取到部分英文字幕'
+              : transcribing && displayTalk.asrCoveredSec ? `已识别至 ${Math.floor(displayTalk.asrCoveredSec / 60)}:${String(Math.floor(displayTalk.asrCoveredSec % 60)).padStart(2, '0')}`
+              : '当前仅有部分英文字幕'}</span>
             {talk?.isCustom && (
               <button type="button" className="row-button" disabled={transcribing} onClick={() => void handleGenerateSubtitles()}>
                 {transcribing ? '正在补全…' : displayTalk.youtubeId ? '重试补全' : '继续识别后续'}
@@ -825,6 +875,27 @@ export default function Player({ slug }: { slug: string }) {
       )}
       {translationErrorBanner}
     </>
+  )
+
+  const missingCaptions = (textView = false) => (
+    <div className={cn('quiet-caption-action player-ai-sub-card', textView && 'is-text-view')}>
+      <div className="player-ai-sub-copy">
+        <strong>{talk?.youtubeId ? '获取视频字幕' : '还没有英文字幕'}</strong>
+      </div>
+      {!talk?.youtubeId && talk?.canCheckPublishedTranscript && !transcribing && (
+        <button type="button" className="row-button" onClick={() => void handleGenerateSubtitles('existing')}>重查原字幕</button>
+      )}
+      <button
+        type="button"
+        className={cn('pill-button', !textView && 'is-small')}
+        onClick={() => void handleGenerateSubtitles(talk?.youtubeId ? 'existing' : 'asr')}
+        disabled={transcribing}
+      >
+        {transcribing ? <><Loader2Icon className="spin" /> {transcriptionMode === 'existing' ? '正在检查原字幕…' : '正在识别英文…'}</>
+          : <><SparklesIcon /> {talk?.youtubeId ? '重新获取视频字幕' : 'AI 识别英文'}</>}
+      </button>
+      {transcribeError && !talk?.transcriptPartial && <p role="status" className="player-ai-sub-err">{transcribeError}</p>}
+    </div>
   )
 
   const scrubber = (
@@ -915,20 +986,7 @@ export default function Player({ slug }: { slug: string }) {
         ) : outsideCaptionCoverage ? (
           <p className="player-notice">当前播放位置暂无英文字幕</p>
         ) : talk?.isCustom ? (
-          <div className="quiet-caption-action player-ai-sub-card">
-            <div className="player-ai-sub-copy">
-              <strong>{talk.youtubeId ? '获取视频字幕' : '还没有英文字幕'}</strong>
-            </div>
-            <button
-              type="button"
-              className="pill-button is-small"
-              onClick={() => void handleGenerateSubtitles()}
-              disabled={transcribing}
-            >
-              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : '正在识别英文字幕…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : 'AI 识别英文字幕'}</>}
-            </button>
-            {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
-          </div>
+          missingCaptions()
         ) : (
           <div className="now-line skeleton" aria-hidden />
         )}
@@ -957,22 +1015,7 @@ export default function Player({ slug }: { slug: string }) {
         className="subtitle-scroll min-h-0 flex-1 overflow-y-auto no-scrollbar vertical-scroll"
       >
         {status}
-        {view === 'text' && talk && sentences.length === 0 && talk.isCustom && (
-          <div className="quiet-caption-action player-ai-sub-card is-text-view">
-            <div className="player-ai-sub-copy">
-              <strong>{talk.youtubeId ? '获取这期视频的字幕' : '为这期导入播客生成英文字幕'}</strong>
-            </div>
-            <button
-              type="button"
-              className="pill-button"
-              onClick={() => void handleGenerateSubtitles()}
-              disabled={transcribing}
-            >
-              {transcribing ? <><Loader2Icon className="spin" /> {talk.youtubeId ? '正在获取字幕…' : 'AI 识别与时间轴对齐中…'}</> : <><SparklesIcon /> {talk.youtubeId ? '重新获取视频字幕' : 'AI 识别英文字幕'}</>}
-            </button>
-            {transcribeError && <p className="player-ai-sub-err">{transcribeError}</p>}
-          </div>
-        )}
+        {view === 'text' && talk?.isCustom && sentences.length === 0 && missingCaptions(true)}
         {view === 'text' && talk && sentences.length > 0 && <SubtitleList
           key={talk.slug}
           ref={transcriptRef}

@@ -169,3 +169,35 @@ it('starts translation at the saved listening position when new subtitles are co
   })
   expect(ensure).toHaveBeenCalledWith(expect.objectContaining({ episodeId: slug, currentTime: 205, playbackRate: 1.5 }))
 })
+
+it('keeps a pending visible-line translation across progressive ASR appends, aborting only when early text changes', async () => {
+  const batches: { ids: number[]; signal: AbortSignal | null | undefined; complete: (response: Response) => void }[] = []
+  const scheduler = new TranslationScheduler({ persistTasks: false, fetchImpl: async (_url, init) =>
+    new Promise<Response>(complete => {
+      const ids = JSON.parse(String(init?.body)).sentences.map((row: { i: number }) => row.i) as number[]
+      batches.push({ ids, signal: init?.signal, complete })
+    }),
+  })
+  try {
+    const episodeId = 'progressive-asr'
+    const prefix = [{ i: 0, start: 54, end: 63, en: 'Start with one sentence.', zh: '' }]
+    const more = [...prefix, { i: 1, start: 63, end: 71, en: 'Continue with another.', zh: '' }]
+    const input = { episodeId, title: 'Early subtitle test', currentTime: 54 }
+    scheduler.ensureEpisode({ ...input, sentences: prefix })
+    await vi.waitFor(() => expect(batches).toHaveLength(1))
+    scheduler.ensureEpisode({ ...input, sentences: more })
+    expect(batches[0].signal?.aborted).toBe(false)
+    expect(scheduler.getSnapshot(episodeId)?.total).toBe(2)
+    batches[0].complete(Response.json({ sentences: [
+      { i: 0, zh: '从一句话开始。' }, { i: 1, zh: '不要接收此批次未请求的行。' },
+    ] }))
+    await vi.waitFor(() => expect(scheduler.getSnapshot(episodeId)?.completed).toBe(1))
+    await vi.waitFor(() => expect(batches).toHaveLength(2))
+    expect(batches[1].ids).toEqual([1])
+    scheduler.ensureEpisode({ ...input, sentences: [more[0], { ...more[1], en: 'The provider corrected an earlier line.' }] })
+    expect(batches[1].signal?.aborted).toBe(true)
+  } finally {
+    scheduler.destroy()
+    for (const batch of batches) batch.complete(Response.json({ sentences: [] }))
+  }
+})

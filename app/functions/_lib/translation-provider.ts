@@ -4,6 +4,7 @@
  * - Supports true SSE streaming with incremental JSONL parsing, UTF-8 chunk boundary safety,
  *   idle timeout protection, 429 Retry-After parsing, and clean Workers AI fallback.
  */
+import { isModelId } from '../../shared/ai-profile.ts'
 import type { CfEnv } from './cf-ai.ts'
 import { CF_TEXT_MODEL, generateAiText } from './cf-ai.ts'
 
@@ -58,6 +59,7 @@ export type TranslationProviderEnv = Pick<
   | 'TRANSLATION_TIMEOUT_MS'
   | 'TRANSLATION_CONCURRENCY'
   | 'TRANSLATION_STREAMING'
+  | 'TRANSLATION_FIXED_PROVIDER'
 >
 
 function makeProviderError(
@@ -403,6 +405,7 @@ export async function streamProviderTranslations(
   translated: Map<number, string>
   provider: string
   model: string
+  providerReportedModel?: string
 }> {
   const config = resolveTranslationProviderConfig(env)
   const { system, user } = buildStreamingTranslationPrompts(lines, options)
@@ -450,6 +453,7 @@ export async function streamProviderTranslations(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${config.apiKey}`,
       },
+      redirect: 'error',
       signal: requestSignal,
       body: JSON.stringify(body),
     })
@@ -466,6 +470,13 @@ export async function streamProviderTranslations(
   if (!response.ok) {
     // Never leak upstream error body or credentials to clients/logs.
     console.warn('Translation provider returned HTTP error', response.status)
+    await response.body?.cancel().catch(() => {})
+    if (env.TRANSLATION_FIXED_PROVIDER) {
+      if (response.status === 402) throw makeProviderError('百灵官方账户额度不足，请检查余额', 'auth', false, 402)
+      if (response.status === 400 || response.status === 404) {
+        throw makeProviderError('百灵官方拒绝了此模型请求，请在「我的 → AI 模型」切换后重试', 'upstream', false, response.status)
+      }
+    }
     if (response.status === 429) {
       throw makeProviderError(
         '翻译服务繁忙，请稍候',
@@ -476,7 +487,7 @@ export async function streamProviderTranslations(
       )
     }
     if (response.status === 401 || response.status === 403) {
-      throw makeProviderError('翻译服务认证失败', 'auth', false, response.status)
+      throw makeProviderError(env.TRANSLATION_FIXED_PROVIDER ? '百灵官方认证失败，请检查密钥或切换模型' : '翻译服务认证失败', 'auth', false, response.status)
     }
     const retryable = response.status >= 500 || response.status === 408
     throw makeProviderError('翻译服务暂时异常', 'upstream', retryable, response.status)
@@ -485,6 +496,7 @@ export async function streamProviderTranslations(
   const contentType = (response.headers.get('content-type') || '').toLowerCase()
   const isEventStream = config.streaming && (contentType.includes('text/event-stream') || contentType.includes('ndjson'))
 
+  let providerReportedModel: string | undefined
   if (isEventStream && response.body) {
     const reader = response.body.getReader()
     const decoder = new TextDecoder('utf-8')
@@ -503,8 +515,10 @@ export async function streamProviderTranslations(
           if (!dataStr || dataStr === '[DONE]') continue
           try {
             const parsed = JSON.parse(dataStr) as {
+              model?: unknown
               choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>
             }
+            if (isModelId(parsed.model)) providerReportedModel = parsed.model
             const delta = parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content
             if (typeof delta === 'string' && delta) {
               emitAll(parser.push(delta))
@@ -530,14 +544,16 @@ export async function streamProviderTranslations(
     } finally {
       reader.releaseLock()
     }
-    return { translated: parser.getResults(), provider: config.provider, model: config.model }
+    return { translated: parser.getResults(), provider: config.provider, model: config.model, providerReportedModel }
   }
 
   // Non-streaming JSON response (either streaming disabled or provider returned JSON directly)
   try {
     const data = await response.json() as {
+      model?: unknown
       choices?: Array<{ message?: { content?: string } }>
     }
+    if (isModelId(data.model)) providerReportedModel = data.model
     const content = data.choices?.[0]?.message?.content
     if (typeof content === 'string' && content.trim()) {
       emitAll(parser.push(content))
@@ -547,5 +563,5 @@ export async function streamProviderTranslations(
     throw makeProviderError('翻译响应解析失败', 'upstream', true)
   }
 
-  return { translated: parser.getResults(), provider: config.provider, model: config.model }
+  return { translated: parser.getResults(), provider: config.provider, model: config.model, providerReportedModel }
 }

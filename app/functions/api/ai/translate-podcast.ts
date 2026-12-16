@@ -1,5 +1,6 @@
 import type { CfPagesContext } from '../../_lib/cf-ai'
 import { jsonResp, overEdgeRateLimit } from '../../_lib/cf-ai'
+import { aiProfileErrorResponse, selectAiProfile, selectTranslationEnv } from '../../_lib/ai-profile'
 import {
   createTranslationEventStream,
   parsePodcastTranslationInput,
@@ -35,21 +36,26 @@ export const onRequestPost = async (context: CfPagesContext): Promise<Response> 
     return jsonResp({ error: '字幕较长，请刷新应用后分组翻译' }, 413)
   }
 
+  const profile = selectAiProfile(context.request, context.env)
+  if (profile instanceof Response) return profile
+  const env = selectTranslationEnv(context.env, profile)
   const wantsStream = input.stream || context.request.headers.get('accept')?.includes('text/event-stream')
   if (wantsStream) {
-    return createTranslationEventStream(context.env, input, {
+    return createTranslationEventStream(env, input, {
       signal: context.request.signal,
       waitUntil: promise => context.waitUntil(promise),
     })
   }
 
   try {
-    return jsonResp(await translatePodcastSentences(context.env, input.sentences, {
+    return jsonResp(await translatePodcastSentences(env, input.sentences, {
       title: input.title,
       includeKeywords: input.includeKeywords,
+      cacheable: input.cacheable,
+      signal: context.request.signal,
       waitUntil: promise => context.waitUntil(promise),
     }))
-  } catch {
-    return jsonResp({ error: '字幕翻译暂时未完成，请稍后重试' }, 502)
+  } catch (error) {
+    return aiProfileErrorResponse(error, '字幕翻译暂时未完成，请稍后重试')
   }
 }

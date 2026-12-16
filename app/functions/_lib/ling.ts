@@ -24,6 +24,7 @@ export async function generateLingTranslation(
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.apiKey}` },
+      redirect: 'error',
       signal: combinedSignal,
       body: JSON.stringify({
         model: config.model,
@@ -31,7 +32,7 @@ export async function generateLingTranslation(
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
-        thinking: { type: 'disabled' },
+        ...(config.provider === 'ling' ? { thinking: { type: 'disabled' } } : {}),
         stream: false,
         temperature: 0.1,
         max_tokens: Math.min(4096, Math.max(1024, Math.ceil(userPrompt.length * 0.65) + 512)),
