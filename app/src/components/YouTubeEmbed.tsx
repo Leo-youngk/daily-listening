@@ -42,6 +42,7 @@ const YT_API_SCRIPT_SRC = 'https://www.youtube.com/iframe_api'
 // a longer hard deadline than the non-blocking help message below.
 const YT_SCRIPT_TIMEOUT_MS = 45_000
 const YT_READY_TIMEOUT_MS = 15_000
+const YT_BUFFERING_HELP = '视频仍在缓冲，可以继续等待或重试播放。'
 
 let ytApiPromise: Promise<NonNullable<Window['YT']>> | null = null
 
@@ -172,12 +173,29 @@ export default function YouTubeEmbed({
     let player: YTPlayerInstance | undefined
     let pollTimer: number | undefined
     let readyTimer: number | undefined
+    let bufferTimer: number | undefined
     setEmbedError(null)
+
+    // YouTube can stay in BUFFERING indefinitely without emitting onError.
+    // Never interrupt a slow stream or silently start another request.
+    const watchBuffer = () => {
+      if (bufferTimer !== undefined || failed || disposed) return
+      bufferTimer = window.setTimeout(() => {
+        if (!disposed && !failed) setEmbedError(current => current ?? YT_BUFFERING_HELP)
+      }, YT_READY_TIMEOUT_MS)
+    }
+    const stopWatchingBuffer = () => {
+      if (bufferTimer === undefined) return
+      window.clearTimeout(bufferTimer)
+      bufferTimer = undefined
+      setEmbedError(current => current === YT_BUFFERING_HELP ? null : current)
+    }
 
     // An embed error is not an episode import error. Keep the native controls
     // visible and the transcript usable, and retry only this player.
     const fail = (message: string) => {
       failed = true
+      stopWatchingBuffer()
       window.clearTimeout(readyTimer)
       setEmbedError(message)
       stateRef.current({ videoId, playing: false, buffering: false })
@@ -221,7 +239,11 @@ export default function YouTubeEmbed({
               }
               const bridge: YoutubeBridge = {
                 videoId,
-                play: () => { try { target.playVideo() } catch { /* ignore */ } },
+                play: () => {
+                  if (disposed) return
+                  watchBuffer()
+                  try { target.playVideo() } catch { fail('视频未能启动，请直接点视频内的播放键。') }
+                },
                 pause: () => { try { target.pauseVideo() } catch { /* ignore */ } },
                 seekTo: t => { try { target.seekTo(Math.max(0, t), true) } catch { /* ignore */ } },
                 setRate: r => { try { target.setPlaybackRate(r) } catch { /* ignore */ } },
@@ -246,6 +268,8 @@ export default function YouTubeEmbed({
               if (disposed) return
               const code = event.data
               if (failed && code !== 1) return
+              if (code === 3) watchBuffer()
+              else if (code !== -1) stopWatchingBuffer()
               const target = event.target
               const time = Number(target.getCurrentTime?.()) || 0
               const duration = Number(target.getDuration?.()) || 0
@@ -264,6 +288,7 @@ export default function YouTubeEmbed({
             },
             onAutoplayBlocked: () => {
               if (!disposed && !failed) {
+                stopWatchingBuffer()
                 setEmbedError('浏览器未允许自动播放，请直接点视频内的播放键。')
                 stateRef.current({ videoId, playing: false, buffering: false })
               }
@@ -291,6 +316,7 @@ export default function YouTubeEmbed({
     return () => {
       disposed = true
       window.clearInterval(pollTimer)
+      window.clearTimeout(bufferTimer)
       window.clearTimeout(readyTimer)
       registerRef.current(null)
       try { player?.destroy() } catch { /* already removed */ }

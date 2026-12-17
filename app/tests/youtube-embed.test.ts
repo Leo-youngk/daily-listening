@@ -127,3 +127,30 @@ it('attaches the bridge after a slow script without recreating the native player
   expect(register).toHaveBeenCalledWith(expect.objectContaining({ videoId: id }))
   document.querySelector('script[src="https://www.youtube.com/iframe_api"]')?.remove()
 })
+
+it('offers a manual retry for a stalled stream without interrupting it, and clears it on playback', async () => {
+  await mount()
+  const frame = el.querySelector('iframe')
+  await act(async () => {
+    events.onReady!({ target: player })
+    events.onStateChange!({ data: 3, target: player })
+    vi.advanceTimersByTime(10_000)
+  })
+  expect(el.querySelector('[role="alert"]')).toBeNull()
+  await act(async () => {
+    events.onStateChange!({ data: 3, target: player })
+    vi.advanceTimersByTime(6_000)
+  })
+  expect(el.textContent).toContain('缓冲')
+  expect(init).toHaveBeenCalledOnce()
+  expect(player.playVideo).not.toHaveBeenCalled()
+  expect(el.querySelector('iframe')).toBe(frame)
+  await act(async () => events.onStateChange!({ data: 1, target: player }))
+  expect(el.querySelector('[role="alert"]')).toBeNull()
+  await act(async () => {
+    register.mock.lastCall![0].play()
+    events.onStateChange!({ data: 2, target: player })
+    vi.advanceTimersByTime(30_000)
+  })
+  expect(el.querySelector('[role="alert"]')).toBeNull()
+})
