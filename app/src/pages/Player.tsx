@@ -37,7 +37,7 @@ import type { SentenceTarget } from '../components/SentenceAiSheet'
 import { transcribePodcastEpisode } from '../lib/ai'
 import type { TranscribePodcastResponse } from '../lib/ai'
 import { enablePodcastAsr, findPublishedEpisodeTranscript, getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
-import YouTubeEmbed from '../components/YouTubeEmbed'
+import YouTubeEmbed, { youtubeWatchUrl } from '../components/YouTubeEmbed'
 import { resolveSentenceZh, useEpisodeTranslations } from '../hooks/useEpisodeTranslations'
 import { useEngineEpisode } from '../hooks/useEngineEpisode'
 import { engineStatusText } from '../lib/engine-client'
@@ -463,6 +463,7 @@ export default function Player({ slug }: { slug: string }) {
   const tint = useCoverTint(displayTalk?.cover)
 
   // Current playback time synced to sentence transitions/seeks for predictive subtitle buffering
+  const videoPosition = displayTalk?.youtubeId && p.slug === slug ? getSubtitleTime() + subtitleOffset : 0
   const activeSentenceStart = sentences[position.currentIdx]?.start ?? Math.max(0, getSubtitleTime())
   // Cloud engine: captions, gap filling and whole-episode translation run without the player.
   const refreshTalk = p.refreshTalk
@@ -978,7 +979,7 @@ export default function Player({ slug }: { slug: string }) {
   )
 
   const toggleButton = (
-    <button className="player-toggle" onClick={p.toggle} aria-label={p.playing ? '暂停' : '播放'} aria-busy={buffering || undefined}>
+    <button className="player-toggle" disabled={!!displayTalk?.youtubeId && !p.youtubeBridgeReady} onClick={p.toggle} aria-label={p.playing ? '暂停' : '播放'} aria-busy={buffering || undefined}>
       {buffering ? <span className="player-spinner" /> : p.playing ? <PauseIcon /> : <PlayIcon />}
     </button>
   )
@@ -1008,6 +1009,11 @@ export default function Player({ slug }: { slug: string }) {
         />
         <ActionMenu label="播放选项">
           <MenuItem className="app-menu-item" disabled={!talk} onSelect={() => setShowWords(true)}>本集词汇</MenuItem>
+          {displayTalk?.youtubeId && (
+            <MenuItem className="app-menu-item" asChild>
+              <a href={youtubeWatchUrl(displayTalk.youtubeId, videoPosition)} target="_blank" rel="noopener">用 YouTube 打开原视频</a>
+            </MenuItem>
+          )}
           {talk?.youtubeId && !engine.managed && (
             <MenuItem className="app-menu-item" disabled={transcribing} onSelect={() => void handleGenerateSubtitles('repair')}>重新找原字幕</MenuItem>
           )}
@@ -1018,22 +1024,14 @@ export default function Player({ slug }: { slug: string }) {
 
       {/* YouTube 同步播放器：切换「播放 / 文稿」时不卸载，持续同步音频与双语字幕 */}
       {displayTalk?.youtubeId && (
-        <div className={view === 'play' ? 'px-4 pt-3' : 'yt-mini-bar'}>
-          <div className={view === 'play' ? 'player-now-art' : 'yt-mini-frame'}>
-            <YouTubeEmbed
-              videoId={displayTalk.youtubeId}
-              initialRate={settings.rate}
-              onRegister={p.registerYoutubeBridge}
-              onStateChange={p.onYoutubeState}
-            />
-          </div>
-          {view === 'text' && (
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-[var(--color-ink)] truncate">{displayTalk.title}</p>
-              <p className="text-[11px] text-[var(--color-sub)] truncate mt-0.5">{showName(displayTalk)}</p>
-            </div>
-          )}
-        </div>
+        <YouTubeEmbed
+          key={displayTalk.youtubeId}
+          videoId={displayTalk.youtubeId}
+          initialRate={settings.rate}
+          position={videoPosition}
+          onRegister={p.registerYoutubeBridge}
+          onStateChange={p.onYoutubeState}
+        />
       )}
 
       {/* 播放：封面 · 标题 · 大按钮 */}
