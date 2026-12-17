@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 interface GateConfig { rps: number; initial: number; min: number; max: number; urgentReserve: number; leaseMs: number }
 interface AcquireResult { ok: boolean; lease?: string; reason?: string; inflight: number; limit: number }
 interface Gate {
-  acquireWait(key: string, config: GateConfig, priority: number, maxWaitMs: number): Promise<AcquireResult>
+  acquireWait(key: string, config: GateConfig, priority: number, maxWaitMs: number, owner?: string): Promise<AcquireResult>
   release(key: string, config: GateConfig, lease: string, outcome: 'ok' | 'rate_limit' | 'error', detail?: object): void
   snapshot(): Record<string, { waiting: number; inflight: number }>
 }
@@ -61,6 +61,22 @@ describe('ProviderGate wait queue', () => {
     expect(result).toMatchObject({ ok: false, reason: 'inflight' })
     expect(Date.now() - started).toBeGreaterThanOrEqual(70)
     expect(gate.snapshot().ling.waiting).toBe(0)
+  })
+
+  it('gives a free slot to the episode holding the fewest slots, not to the one that queued first', async () => {
+    const gate = await makeGate()
+    const a1 = await gate.acquireWait('ling', config, 3, 5_000, 'long')
+    await gate.acquireWait('ling', config, 3, 5_000, 'long')
+    const order: string[] = []
+    // The long episode queues several more batches before the short episode asks once.
+    const longMore = [1, 2, 3].map(k => gate.acquireWait('ling', config, 3, 2_000, 'long').then(r => { if (r.ok) order.push(`long${k}`); return r }))
+    await tick()
+    const short = gate.acquireWait('ling', config, 3, 2_000, 'short').then(r => { if (r.ok) order.push('short'); return r })
+    await tick()
+    gate.release('ling', config, a1.lease!, 'ok')
+    expect((await short).ok).toBe(true)
+    expect(order).toEqual(['short'])
+    await Promise.all(longMore)
   })
 
   it('keeps providers independent', async () => {

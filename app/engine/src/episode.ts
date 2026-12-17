@@ -19,7 +19,7 @@ import { fetchPublicHttpUrl, parseRssOrAtomXml } from '../../functions/_lib/cf-a
 import type { Env } from './env.ts'
 import { num } from './env.ts'
 import {
-  apifyActors, budgets, fallbackProvider, gateConfig, month, PRICE, primaryProvider, today,
+  afterDailyReset, apifyActors, budgets, fallbackProvider, gateConfig, month, PRICE, primaryProvider, today,
 } from './config.ts'
 import type { GateOutcome } from './gate.ts'
 import {
@@ -34,7 +34,7 @@ import type { ApifyConfig } from './lib/sources/apify.ts'
 import { discoverFromDescription, fetchPublisher } from './lib/sources/publisher.ts'
 import {
   BatchParser, buildTranslationPrompt, checkTranslation, duplicateFlags, glossaryCandidates,
-  glossaryPrompt, localTranslation, maxTokensFor, parseGlossary, PROMPT_VERSION, selectBatch,
+  glossaryPrompt, localTranslation, maxTokensFor, parseGlossary, PROMPT_VERSION, repeatedSound, selectBatch,
 } from './lib/translate.ts'
 import type { BatchPlan, GlossaryEntry, Priority } from './lib/translate.ts'
 import { chatStream, ProviderError } from './lib/providers.ts'
@@ -90,7 +90,7 @@ interface WorkItem {
   key: string
 }
 
-export const CODE_VERSION = '2026-12-16.5'
+export const CODE_VERSION = '2026-12-17.2'
 /**
  * Storage calls per minute per episode that no real workload reaches (a full batch commit is
  * at most ~2 calls per line, and an episode commits at most a couple of batches per second).
@@ -100,9 +100,12 @@ const LANE_WALL_MS = 9 * 60_000
 /** Real rounds wait seconds on a provider; ~500 fit in one lane. More than this means a spin. */
 const LANE_MAX_ROUNDS = 2_000
 const LANE_HEARTBEAT_MS = 60_000
+const ALARM_WAKES_PER_MINUTE = 30
 const BACKOFF = [2_000, 8_000, 30_000, 120_000, 600_000, 1_800_000]
 /** Translation lines retry quickly; the batch shrinks instead of the wait growing. */
 const LINE_BACKOFF = [1_000, 3_000, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000]
+/** After this many failed attempts (both models), a line keeps its English text, flagged 'original'. */
+const LINE_MAX_ATTEMPTS = 10
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 export class EpisodeEngine extends DurableObject<Env> {
@@ -190,7 +193,10 @@ export class EpisodeEngine extends DurableObject<Env> {
     this.sql.exec('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', key, raw)
   }
 
-  /* Buffered counters (metrics/costs) are flushed at most every 15 s. */
+  /*
+   * Buffered counters (metrics/costs) are flushed at most once a minute, and when a lane ends.
+   * Budgets read the buffer too, so only the stored copy lags; an eviction loses at most a minute of counters.
+   */
   private metricBuffer: Record<string, number> | null = null
   private costBuffer = new Map<string, number>()
   private tokenBuffer = 0
@@ -203,7 +209,7 @@ export class EpisodeEngine extends DurableObject<Env> {
 
   private flushCounters(force = false) {
     const now = Date.now()
-    if (!force && now - this.lastFlush < 15_000) return
+    if (!force && now - this.lastFlush < 60_000) return
     this.lastFlush = now
     if (this.metricBuffer) this.setMeta('metrics', this.metricBuffer)
     for (const [k, v] of this.costBuffer) {
@@ -221,9 +227,31 @@ export class EpisodeEngine extends DurableObject<Env> {
     return this.meta<EpisodeMeta | null>('episode', null)
   }
 
+  /**
+   * One stored row per change: the version is stored, the time of the change is kept in memory
+   * and stored with the next index sync (a few seconds later).
+   */
+  private updatedAtMem: number | null = null
+
   private bump() {
     this.setMeta('version', this.meta<number>('version', 0) + 1)
-    this.setMeta('updatedAt', Date.now())
+    this.updatedAtMem = Date.now()
+  }
+
+  private updatedAt(): number {
+    return this.updatedAtMem ?? this.meta<number>('updatedAt', 0)
+  }
+
+  /** Latest committed translation chunk; derived from storage once, then kept in memory. */
+  private seqMem: number | null = null
+
+  private currentSeq(): number {
+    if (this.seqMem === null) {
+      const row = this.sql.exec<{ s: number | null }>('SELECT MAX(seq) AS s FROM trc').toArray()[0]
+      // Episodes from the first (per-line) storage format only have the stored counter.
+      this.seqMem = Math.max(this.meta<number>('seq', 0), row?.s ?? 0)
+    }
+    return this.seqMem
   }
 
   private addCost(key: string, delta: number) {
@@ -490,7 +518,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     rows.sort((a, b) => a.seq - b.seq)
     const page = rows.slice(0, 6000)
     const translations = page.map(r => ({ id: r.id, zh: r.zh }))
-    const seq = rows.length > 6000 ? page[page.length - 1].seq - 1 : Math.max(since, this.meta<number>('seq', 0))
+    const seq = rows.length > 6000 ? page[page.length - 1].seq - 1 : Math.max(since, this.currentSeq())
     const state: EngineState & { cueDelta?: { added: EngineCue[]; removed: string[] }; more?: boolean } = {
       episodeId: episode.id,
       kind: episode.kind,
@@ -504,7 +532,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       progress: this.progress(),
       seq,
       translations,
-      updatedAt: this.meta('updatedAt', 0),
+      updatedAt: this.updatedAt(),
       ...(rows.length > 6000 ? { more: true } : {}),
     }
     if (rev && clientRev !== rev) {
@@ -641,8 +669,16 @@ export class EpisodeEngine extends DurableObject<Env> {
     await this.advance()
     // Keep a slow heartbeat while anything is unfinished; stop when idle.
     const next = this.nextWake()
-    if (next !== null) await this.ctx.storage.setAlarm(next)
+    if (next === null) return
+    // Each wake is a billed Durable Object request. Real schedules (Apify polling every few seconds,
+    // lane hand-overs) stay well under 30 wakes a minute; more means nothing progresses, so slow down.
+    const now = Date.now()
+    this.wakes = this.wakes.filter(t => now - t < 60_000)
+    this.wakes.push(now)
+    await this.ctx.storage.setAlarm(this.wakes.length > ALARM_WAKES_PER_MINUTE ? Math.max(next, now + 15_000) : next)
   }
+
+  private wakes: number[] = []
 
   private nextWake(): number | null {
     if (this.meta('cancelled', false)) return null
@@ -652,11 +688,13 @@ export class EpisodeEngine extends DurableObject<Env> {
       if (job.status === 'queued' || job.status === 'waiting') candidates.push(Math.max(now + 200, job.next_at))
       if (job.status === 'running') candidates.push(Math.max(now + 1_000, job.type === 'apify' && job.next_at ? job.next_at : job.lease_until))
     }
+    // Work that is already due was handed to lanes by this pass; only future retry times need a wake.
+    // (Waking "now" for due work that cannot start, e.g. still in flight, would loop every second.)
     const asr = this.sql.exec<{ next_at: number }>("SELECT MIN(next_at) AS next_at FROM asr WHERE status IN ('queued','retry')").toArray()[0]
-    if (asr?.next_at !== null && asr?.next_at !== undefined) candidates.push(Math.max(now + 1_000, asr.next_at))
+    if (asr?.next_at !== null && asr?.next_at !== undefined) candidates.push(asr.next_at > now ? asr.next_at : now + 30_000)
     const progress = this.progress()
     if (progress.total && progress.translation !== 'complete') {
-      const fail = this.sql.exec<{ next_at: number }>('SELECT MIN(next_at) AS next_at FROM fails').toArray()[0]
+      const fail = this.sql.exec<{ next_at: number }>("SELECT MIN(next_at) AS next_at FROM fails WHERE next_at > ?", now).toArray()[0]
       candidates.push(now + 30_000)
       if (fail?.next_at) candidates.push(Math.max(now + 1_000, fail.next_at))
     }
@@ -692,9 +730,10 @@ export class EpisodeEngine extends DurableObject<Env> {
       if (first) this.ctx.waitUntil(this.runTranslation(first, 'alarm').catch(() => false))
     }
     this.ensureLanes()
+    this.runStarvedLane()
     this.updateTranslationStatus()
     await this.maybeArtifacts().catch(() => {})
-    this.flushCounters(true)
+    this.flushCounters()
     await this.syncIndex().catch(() => {})
   }
 
@@ -707,6 +746,8 @@ export class EpisodeEngine extends DurableObject<Env> {
       }
     }
     this.sql.exec("UPDATE asr SET status = 'queued' WHERE status = 'running' AND next_at < ?", now - 5 * 60_000)
+    // Earlier versions marked windows failed when the daily Workers AI allocation ran out; they wait for the reset now.
+    this.sql.exec("UPDATE asr SET status = 'retry', next_at = ? WHERE status = 'failed' AND error = 'quota'", afterDailyReset(now))
   }
 
   /* ---------------------------------------------------- captions: YouTube */
@@ -1131,7 +1172,13 @@ export class EpisodeEngine extends DurableObject<Env> {
     const asr = this.sql.exec<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM asr GROUP BY status').toArray()
     const asrPending = asr.filter(r => r.status === 'queued' || r.status === 'running' || r.status === 'retry').reduce((n, r) => n + r.n, 0)
     if (row && coverage && !coverage.missing.length && row.timed === 1) return this.setCaptionStatus('complete')
-    if (asrPending) return this.setCaptionStatus('asr_processing', coverage ? `${Math.round(coverage.ratio * 100)}%` : undefined)
+    if (asrPending) {
+      const waitingQuota = this.sql.exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM asr WHERE status = 'retry' AND error IN ('quota', 'asr_budget')").toArray()[0]?.n ?? 0
+      // Every remaining window waits for tomorrow's ASR allocation: say so instead of "processing".
+      if (waitingQuota === asrPending) return this.setCaptionStatus('rate_limited', 'asr_quota')
+      return this.setCaptionStatus('asr_processing', coverage ? `${Math.round(coverage.ratio * 100)}%` : undefined)
+    }
     if (row && row.timed === 0) return this.setCaptionStatus('unaligned')
     const probe = this.job('asr_probe')
     const rss = this.job('rss')
@@ -1392,7 +1439,11 @@ export class EpisodeEngine extends DurableObject<Env> {
     const batches = Math.ceil(chars / Math.min(num(this.env.BACKGROUND_BATCH_CHARS, 2500, 400, 6000), Math.max(700, chars / 12)))
     const desired = Math.min(maxLanes, Math.max(1, Math.ceil(batches / concurrency) + (asrPending ? 1 : 0)))
     const now = Date.now()
-    const active = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM lanes WHERE heartbeat > ?', now - LANE_HEARTBEAT_MS).toArray()[0]?.n ?? 0
+    // A lane runs inside this instance, so running lanes are known in memory. Stored rows stand for
+    // queue messages not delivered yet; they count for 90 s after registration (heartbeat = registration + 30 s).
+    const pending = this.sql.exec<{ lane: string }>('SELECT lane FROM lanes WHERE heartbeat > ?', now - LANE_HEARTBEAT_MS).toArray()
+      .filter(row => !this.runningLanes.has(row.lane)).length
+    const active = this.runningLanes.size + pending
     for (let k = active; k < desired; k++) {
       const lane = `l${now.toString(36)}${k}`
       // Pre-register so a burst of calls does not over-provision while the message is queued.
@@ -1423,23 +1474,29 @@ export class EpisodeEngine extends DurableObject<Env> {
     }
   }
 
+  /**
+   * Queue consumers are shared by every episode, so under load a lane message can wait minutes.
+   * If no lane runs here and a registered lane has waited 30 s, the alarm runs that lane itself
+   * (its message, when delivered later, is then recognized as a duplicate).
+   */
+  private runStarvedLane() {
+    if (this.runningLanes.size || this.guard.tripped || this.meta('cancelled', false) || this.paused()) return
+    const row = this.sql.exec<{ lane: string }>('SELECT lane FROM lanes WHERE heartbeat <= ? ORDER BY heartbeat LIMIT 1', Date.now()).toArray()[0]
+    if (!row) return
+    this.metrics().inlineLanes = (this.metrics().inlineLanes ?? 0) + 1
+    this.ctx.waitUntil(this.runLane(row.lane).catch(() => ({ processed: 0 })))
+  }
+
   private async laneLoop(lane: string): Promise<{ processed: number }> {
     const deadline = Date.now() + LANE_WALL_MS
     const concurrency = num(this.env.LANE_CONCURRENCY, 5, 1, 6)
     const tasks = new Set<Promise<void>>()
     let processed = 0
-    let lastBeat = 0
-    const beat = () => {
-      if (Date.now() - lastBeat < 15_000) return
-      lastBeat = Date.now()
-      this.sql.exec('INSERT INTO lanes (lane, heartbeat) VALUES (?, ?) ON CONFLICT(lane) DO UPDATE SET heartbeat = excluded.heartbeat', lane, lastBeat)
-    }
-    beat()
     let idleRounds = 0
     let deferred = 0
     let rounds = 0
+    // No stored heartbeat while running: a lane lives inside this instance, so memory knows it is running.
     while (Date.now() < deadline && !this.guard.tripped && !this.meta('cancelled', false)) {
-      beat()
       // Safety net: a real round waits seconds on a provider, so thousands of rounds mean a spin.
       // Storage reads are metered per row on the shared account quota; stop and let the alarm resume.
       if (++rounds > LANE_MAX_ROUNDS) {
@@ -1471,6 +1528,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     await Promise.allSettled([...tasks])
     this.flushCounters(true)
     this.sql.exec('DELETE FROM lanes WHERE lane = ?', lane)
+    this.runningLanes.delete(lane)
     this.updateTranslationStatus()
     // Continuation: hand over to a fresh lane instead of exceeding the invocation wall time.
     this.ensureLanes()
@@ -1486,7 +1544,8 @@ export class EpisodeEngine extends DurableObject<Env> {
   private async acquire(provider: ProviderSpec, priority: number, maxWaitMs: number): Promise<string | null> {
     const started = Date.now()
     const config = gateConfig(this.env, provider.gate)
-    const result = await this.gateStub().acquireWait(provider.gate, config, priority, maxWaitMs).catch(() => null)
+    const owner = this.episode()?.id ?? this.ctx.id.toString()
+    const result = await this.gateStub().acquireWait(provider.gate, config, priority, maxWaitMs, owner).catch(() => null)
     if (result?.ok) {
       const metrics = this.metrics()
       metrics.peakInflight = Math.max(metrics.peakInflight ?? 0, result.inflight)
@@ -1558,25 +1617,33 @@ export class EpisodeEngine extends DurableObject<Env> {
     const index = this.cueCache!.index
     const batch = plan.cueIds.map(id => cues[index.get(id)!]).filter(Boolean)
     if (!batch.length) return false
+    void lane
     // In-flight marks are memory only: an evicted instance also loses its requests, so the lines become eligible again.
     for (const cue of batch) this.inflight.add(cue.id)
-    void lane
-    const clear = () => {
+    try {
+      return await this.translateBatch(plan, batch, item.kind === 'repair')
+    } finally {
+      // Always released, also when a gate or budget call throws (for example while the gate restarts
+      // during a deploy); otherwise the lines would stay "in flight" for the life of this instance.
       for (const cue of batch) this.inflight.delete(cue.id)
     }
+  }
+
+  private async translateBatch(plan: BatchPlan, batch: EngineCue[], repair: boolean): Promise<boolean> {
+    const cues = this.cues()
+    const index = this.cueCache!.index
     // A line the primary model keeps failing gets one try on the fallback model.
     const choice = await this.chooseProvider(plan.priority, (this.failAttempts.get(plan.cueIds[0]) ?? 0) >= 5)
-    if (!choice) { clear(); return false }
+    if (!choice) return false
     const { provider } = choice
     const chars = batch.reduce((n, c) => n + c.en.length, 0)
     if (choice.fallback) {
       const day = await this.gateStub().reserve(`fallback-chars:${today()}`, chars, budgets(this.env).fallbackCharsPerDay)
-      if (!day.ok) { clear(); this.setMeta('retryAt', Date.now() + 10 * 60_000); return false }
+      if (!day.ok) { this.setMeta('retryAt', Date.now() + 10 * 60_000); return false }
     }
     const lease = await this.acquire(provider, plan.priority, plan.priority <= 1 ? 8_000 : 45_000)
     if (!lease) {
       if (choice.fallback) await this.gateStub().adjust(`fallback-chars:${today()}`, -chars).catch(() => {})
-      clear()
       return false
     }
     const first = plan.firstIndex
@@ -1639,6 +1706,10 @@ export class EpisodeEngine extends DurableObject<Env> {
         }
       }
       if (err.code === 'rate_limit') this.setMeta('retryAt', Date.now() + (retryAfterMs ?? 2_000))
+      if (choice.fallback && err.code === 'quota') {
+        // Workers AI's daily allocation is used up for the account: close today's fallback budget for every episode.
+        await this.gateStub().adjust(`fallback-chars:${today()}`, budgets(this.env).fallbackCharsPerDay).catch(() => 0)
+      }
       const metrics = this.metrics()
       metrics[`err_${err.code}`] = (metrics[`err_${err.code}`] ?? 0) + 1
       this.flushCounters()
@@ -1648,8 +1719,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     if (received.size < batch.length) {
       this.setMeta('lastMiss', { at: Date.now(), model: provider.model, ids: batch.length, got: received.size, error: errorCode, raw: rawText.slice(0, 600), first: batch[0].en.slice(0, 80) })
     }
-    this.commitTranslations(batch, received, provider, glossary, item.kind === 'repair', errorCode)
-    clear()
+    this.commitTranslations(batch, received, provider, glossary, repair, errorCode)
     return true
   }
 
@@ -1658,16 +1728,24 @@ export class EpisodeEngine extends DurableObject<Env> {
     const lines = this.translations()
     const rows = batch.map(cue => ({ cue, zh: received.get(cue.id) }))
     const dupes = duplicateFlags(rows.map(r => ({ en: r.cue.en, zh: r.zh ?? '' })))
-    const seq = this.meta<number>('seq', 0) + 1
+    const seq = this.currentSeq() + 1
     const now = Date.now()
     const chunk: Array<{ id: string; zh: string; f: string; h: string }> = []
     rows.forEach((row, k) => {
+      const failed = this.failAttempts.get(row.cue.id) ?? 0
+      let kept = false
       // Lines without words ("34.", "1,200") need no model: digits are the translation.
       if (!row.zh && !/[A-Za-z]/.test(row.cue.en)) row.zh = row.cue.en.replace(/\.$/, '。')
-      if (!row.zh && (this.failAttempts.get(row.cue.id) ?? 0) >= 2) row.zh = localTranslation(row.cue.en) ?? undefined
-      // After repeated failures on both models, a very short line keeps its original text
-      // (names, brands, interjections) instead of retrying forever.
-      if (!row.zh && (this.failAttempts.get(row.cue.id) ?? 0) >= 6 && row.cue.en.split(/\s+/).length <= 4) row.zh = row.cue.en
+      if (!row.zh && failed >= 2) row.zh = localTranslation(row.cue.en) ?? undefined
+      // Lines the models keep returning nothing for keep their original text instead of retrying forever:
+      // sound effects ("Doom Doom Doom Boom Boom") after 2 failures, very short lines (names, brands,
+      // interjections) after 6, and any line after LINE_MAX_ATTEMPTS, so the episode finishes and costs stay bounded.
+      if (!row.zh && ((failed >= 2 && repeatedSound(row.cue.en))
+        || (failed >= 6 && row.cue.en.split(/\s+/).length <= 4)
+        || failed >= LINE_MAX_ATTEMPTS)) {
+        row.zh = row.cue.en
+        kept = true
+      }
       if (!row.zh) {
         // Only the missing lines are retried, with backoff; nothing becomes permanently failed.
         const fail = this.sql.exec<{ attempts: number }>('SELECT attempts FROM fails WHERE cue_id = ?', row.cue.id).toArray()[0]
@@ -1679,7 +1757,8 @@ export class EpisodeEngine extends DurableObject<Env> {
         this.fails().set(row.cue.id, nextAt)
         return
       }
-      const flag = dupes[k] ? 'duplicate' : checkTranslation(row.cue.en, row.zh, glossary)
+      // A kept original is final: it is not sent to repair.
+      const flag = kept ? 'original' : dupes[k] ? 'duplicate' : checkTranslation(row.cue.en, row.zh, glossary)
       const existing = lines.get(row.cue.id)
       // A repair only replaces a flagged line, and only with a clean result.
       if (existing && (existing.flag === 'ok' || (repair && flag !== 'ok'))) {
@@ -1695,14 +1774,15 @@ export class EpisodeEngine extends DurableObject<Env> {
         this.failAttempts.delete(row.cue.id)
       }
       if (repair) { this.sql.exec('UPDATE repairs SET done = 1 WHERE cue_id = ?', row.cue.id); this.repairs().delete(row.cue.id) }
-      else if (flag !== 'ok' && !this.sql.exec('SELECT 1 AS x FROM repairs WHERE cue_id = ?', row.cue.id).toArray().length) {
+      else if (flag !== 'ok' && flag !== 'original' && !this.sql.exec('SELECT 1 AS x FROM repairs WHERE cue_id = ?', row.cue.id).toArray().length) {
         this.sql.exec('INSERT INTO repairs (cue_id, flag) VALUES (?, ?)', row.cue.id, flag)
         this.repairs().add(row.cue.id)
       }
     })
     if (chunk.length) {
       this.sql.exec('INSERT INTO trc (seq, items, created_at) VALUES (?, ?, ?)', seq, JSON.stringify(chunk), now)
-      this.setMeta('seq', seq)
+      // The sequence lives in the trc rows themselves (see currentSeq); no extra stored row per batch.
+      this.seqMem = seq
       this.setMeta('model', provider.model)
       this.bump()
     }
@@ -1746,7 +1826,12 @@ export class EpisodeEngine extends DurableObject<Env> {
       await this.gateStub().adjust(`asr-sec:${today()}`, -seconds)
       const row = this.sql.exec<{ attempts: number }>('SELECT attempts FROM asr WHERE start = ?', window.start).toArray()[0]
       const attempts = (row?.attempts ?? 0) + 1
-      if (err.code === 'source_changed') {
+      if (err.code === 'quota') {
+        // Workers AI's daily allocation is used up for the whole account: wait for the reset instead of
+        // failing, and close today's ASR budget so other episodes stop trying too.
+        this.sql.exec("UPDATE asr SET status = 'retry', next_at = ?, error = 'quota' WHERE start = ?", afterDailyReset(), window.start)
+        await this.gateStub().adjust(`asr-sec:${today()}`, budgets(this.env).asrSecondsPerDay).catch(() => 0)
+      } else if (err.code === 'source_changed') {
         // Never mix timelines from two media versions: restart the probe.
         this.sql.exec('DELETE FROM meta WHERE k = ?', 'mp3')
         this.metaMap().delete('mp3')
@@ -1817,8 +1902,9 @@ export class EpisodeEngine extends DurableObject<Env> {
         this.currentRevision()?.source ?? null, this.meta('cancelled', false) ? 1 : 0, costs.apifyUsd ?? 0, costs.aiUsd ?? 0,
         (costs['ling:in'] ?? 0) + (costs['workers-ai:in'] ?? 0), (costs['ling:out'] ?? 0) + (costs['workers-ai:out'] ?? 0),
         (costs['ling:requests'] ?? 0) + (costs['workers-ai:requests'] ?? 0), costs.asrSec ?? 0,
-        metrics.firstCaptionsAt ?? null, metrics.translationDoneAt ?? null, episode.createdAt, this.meta('updatedAt', Date.now()), Date.now())
+        metrics.firstCaptionsAt ?? null, metrics.translationDoneAt ?? null, episode.createdAt, this.updatedAt() || Date.now(), Date.now())
       .run()
     this.setMeta('indexedVersion', version)
+    this.setMeta('updatedAt', this.updatedAt())
   }
 }

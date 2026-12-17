@@ -363,6 +363,12 @@ const INTERJECTIONS: Record<string, string> = {
   'oh yeah': '哦对。', 'oh no': '哦不。', 'all right': '好吧。', alright: '好吧。', 'thank you so much': '非常感谢。',
 }
 
+/** Sound effects like "Doom Doom Doom Boom Boom": at least four words, at most two distinct ones. */
+export function repeatedSound(en: string): boolean {
+  const words = en.toLowerCase().match(/[a-z']+/g) ?? []
+  return words.length >= 4 && new Set(words).size <= 2
+}
+
 /** Deterministic rendering for one-word interjections; used when a model keeps skipping them. */
 export function localTranslation(en: string): string | null {
   const key = en.toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim()

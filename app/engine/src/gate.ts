@@ -26,6 +26,8 @@ interface Lease {
   expires: number
   priority: number
   started: number
+  /** Episode that holds the slot; used to share slots fairly between episodes. */
+  owner?: string
 }
 
 interface GateState {
@@ -57,6 +59,7 @@ interface Waiter {
   key: string
   config: GateConfig
   priority: number
+  owner?: string
   enqueued: number
   deadline: number
   lastReason?: AcquireResult['reason']
@@ -108,7 +111,7 @@ export class ProviderGate extends DurableObject<Env> {
     }
   }
 
-  acquire(key: string, config: GateConfig, priority: number): AcquireResult {
+  acquire(key: string, config: GateConfig, priority: number, owner?: string): AcquireResult {
     const state = this.gate(key, config)
     const now = Date.now()
     for (const [id, lease] of state.leases) if (lease.expires < now) state.leases.delete(id)
@@ -132,19 +135,28 @@ export class ProviderGate extends DurableObject<Env> {
     if (state.tokens < 1) return deny((1 - state.tokens) / state.config.rps * 1000, 'rate')
     state.tokens -= 1
     const id = crypto.randomUUID()
-    state.leases.set(id, { expires: now + state.config.leaseMs, priority, started: now })
+    state.leases.set(id, { expires: now + state.config.leaseMs, priority, started: now, owner })
     state.stats.acquired++
     state.stats.peakInflight = Math.max(state.stats.peakInflight, state.leases.size)
     return { ok: true, lease: id, limit: state.limit, inflight: state.leases.size }
   }
 
   /** Acquire, waiting inside the gate up to maxWaitMs. One RPC per acquisition. */
-  acquireWait(key: string, config: GateConfig, priority: number, maxWaitMs: number): Promise<AcquireResult> {
+  acquireWait(key: string, config: GateConfig, priority: number, maxWaitMs: number, owner?: string): Promise<AcquireResult> {
     const now = Date.now()
     return new Promise(resolve => {
-      this.waiters.push({ key, config, priority, enqueued: now, deadline: now + Math.max(0, maxWaitMs), resolve })
+      this.waiters.push({ key, config, priority, owner, enqueued: now, deadline: now + Math.max(0, maxWaitMs), resolve })
       this.pump()
     })
+  }
+
+  /** Slots each episode currently holds for one provider. */
+  private held(key: string): Map<string, number> {
+    const counts = new Map<string, number>()
+    for (const lease of this.gates.get(key)?.leases.values() ?? []) {
+      if (lease.owner) counts.set(lease.owner, (counts.get(lease.owner) ?? 0) + 1)
+    }
+    return counts
   }
 
   private pump() {
@@ -159,21 +171,29 @@ export class ProviderGate extends DurableObject<Env> {
       })
       return false
     })
-    this.waiters.sort((a, b) => a.priority - b.priority || a.enqueued - b.enqueued)
     let next = Infinity
-    const blocked = new Set<string>()
-    for (const w of [...this.waiters]) {
-      if (blocked.has(w.key)) continue
-      const result = this.acquire(w.key, w.config, w.priority)
-      if (result.ok) {
+    for (const key of new Set(this.waiters.map(w => w.key))) {
+      // Order: priority first (the line being played beats background work), then the episode
+      // holding the fewest slots (a short episode is not starved by a long one's many batches),
+      // then arrival. Recomputed after every grant.
+      for (;;) {
+        const held = this.held(key)
+        const candidates = this.waiters.filter(w => w.key === key)
+        if (!candidates.length) break
+        candidates.sort((a, b) => a.priority - b.priority
+          || (held.get(a.owner ?? '') ?? 0) - (held.get(b.owner ?? '') ?? 0)
+          || a.enqueued - b.enqueued)
+        const w = candidates[0]
+        const result = this.acquire(w.key, w.config, w.priority, w.owner)
+        if (!result.ok) {
+          // Everyone else waiting for this provider comes after w: they keep waiting in order.
+          w.lastReason = result.reason
+          next = Math.min(next, now + (result.waitMs ?? 300))
+          break
+        }
         this.waiters.splice(this.waiters.indexOf(w), 1)
         w.resolve(result)
-        continue
       }
-      // Later waiters of this provider have equal or lower priority: they keep waiting in order.
-      w.lastReason = result.reason
-      blocked.add(w.key)
-      next = Math.min(next, now + (result.waitMs ?? 300))
     }
     for (const w of this.waiters) next = Math.min(next, w.deadline)
     this.wake(next)

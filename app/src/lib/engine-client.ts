@@ -334,7 +334,7 @@ export function engineStatusText(progress: EngineProgress | null, timed = true):
     case 'retrying':
       return progress.total ? `正在获取原字幕 · 中文 ${pct}%` : '正在获取原字幕'
     case 'rate_limited':
-      return '暂时受限，自动恢复中'
+      return progress.captionDetail === 'asr_quota' ? '今天的语音识别额度已用完，明天自动继续' : '暂时受限，自动恢复中'
     case 'asr_processing':
     case 'partial':
       return `正在补全字幕${progress.captionDetail && /%$/.test(progress.captionDetail) ? ` · 英文 ${progress.captionDetail}` : ''}${progress.total ? ` · 中文 ${pct}%` : ''}`

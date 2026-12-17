@@ -6,7 +6,7 @@ import {
 import type { RawCue } from '../engine/src/lib/captions'
 import {
   acceptableTranslation, BatchParser, buildTranslationPrompt, checkTranslation, duplicateFlags, glossaryCandidates,
-  localTranslation, selectBatch,
+  localTranslation, repeatedSound, selectBatch,
 } from '../engine/src/lib/translate'
 import { byteForTime, parseMp3Map, planWindows, timeForByte } from '../engine/src/lib/asr'
 import { CODESPACE, summarizeItems, ZININ } from '../engine/src/lib/sources/apify'
@@ -230,5 +230,15 @@ describe('storage guard', () => {
       expect(guard.check()).toBe(false)
     }
     expect(guard.trips).toBe(0)
+  })
+})
+
+describe('lines with nothing to translate', () => {
+  it('recognizes repeated sound effects but not ordinary sentences', () => {
+    expect(repeatedSound('Doom Doom Doom Doom Doom Doom Boom Boom Boom Boom Boom Boom')).toBe(true)
+    expect(repeatedSound('La la la la.')).toBe(true)
+    expect(repeatedSound('No, no, no.')).toBe(false)
+    expect(repeatedSound('I think that they all sort of coexist.')).toBe(false)
+    expect(repeatedSound('Yeah, yeah, I know, I know.')).toBe(false)
   })
 })
