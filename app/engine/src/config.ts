@@ -49,8 +49,8 @@ export function budgets(env: Env) {
     apifyRunUsd: num(env.APIFY_MAX_RUN_COST, 0.02, 0.005, 1),
     apifyMonthUsd: num(env.APIFY_MONTHLY_BUDGET, 4, 0, 1000),
     tokensPerDay: num(env.AI_DAILY_TOKEN_BUDGET, 12_000_000, 0, 1e10),
-    fallbackCharsPerDay: num(env.FALLBACK_DAILY_CHAR_BUDGET, 25_000, 0, 1e9),
-    asrSecondsPerDay: num(env.ASR_DAILY_SECONDS, 8_000, 0, 1e7),
+    fallbackCharsPerDay: num(env.FALLBACK_DAILY_CHAR_BUDGET, 15_000, 0, 1e9),
+    asrSecondsPerDay: num(env.ASR_DAILY_SECONDS, 5_000, 0, 1e7),
     episodeUsd: num(env.EPISODE_MAX_COST_USD, 1, 0.01, 100),
     episodesPerDay: num(env.DAILY_MAX_EPISODES, 80, 1, 10_000),
   }

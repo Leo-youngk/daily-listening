@@ -34,8 +34,10 @@
   },
   "triggers": { "crons": ["*/2 * * * *"] },
   // Workers Free gives 10,000 Workers AI neurons per day for the whole account. Whisper costs about
-  // 46 neurons per audio minute and the llama fallback about 0.1 neuron per translated character,
-  // so 8,000 s of ASR (~6,200) + 25,000 fallback characters (~2,500) stay inside the allocation.
+  // 46 neurons per audio minute and the llama fallback about 0.1 neuron per translated character.
+  // On 2026-12-17 the allocation error (3036) came after 6,533 s of ASR although analytics showed
+  // only ~5,100 neurons, so the budgets stay well below: 5,000 s of ASR + 15,000 fallback characters.
+  // When the allocation runs out anyway, ASR windows wait for the 00:00 UTC reset instead of failing.
   "vars": {
     "PUBLIC_URL": "https://daily-listening-engine.if5v.workers.dev",
     "TRANSLATION_MODEL": "Ling-3.1-flash",
@@ -48,8 +50,8 @@
     "APIFY_MAX_RUN_COST": "0.02",
     "APIFY_MONTHLY_BUDGET": "4",
     "AI_DAILY_TOKEN_BUDGET": "12000000",
-    "FALLBACK_DAILY_CHAR_BUDGET": "25000",
-    "ASR_DAILY_SECONDS": "8000",
+    "FALLBACK_DAILY_CHAR_BUDGET": "15000",
+    "ASR_DAILY_SECONDS": "5000",
     "EPISODE_MAX_COST_USD": "1",
     "DAILY_MAX_EPISODES": "80",
     "BACKGROUND_BATCH_CHARS": "1800",
