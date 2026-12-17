@@ -31,6 +31,7 @@ interface YTPlayerInstance {
   pauseVideo: () => void
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void
   setPlaybackRate: (rate: number) => void
+  getPlayerState: () => number
   getCurrentTime: () => number
   getDuration: () => number
   loadVideoById: (videoId: string, startSeconds?: number) => void
@@ -201,6 +202,23 @@ export default function YouTubeEmbed({
       stateRef.current({ videoId, playing: false, buffering: false })
     }
 
+    // onReady has no state payload. A native play/pause before the API loads
+    // need not produce another event, so use the same path for both snapshots.
+    const reportState = (code: number | undefined, time: number, duration: number) => {
+      if (disposed || (failed && code !== 1)) return
+      if (code === 3) watchBuffer()
+      else if (code !== -1) stopWatchingBuffer()
+      if (code === 1) {
+        failed = false
+        setEmbedError(null)
+      }
+      stateRef.current({
+        videoId, playing: code === 1, buffering: code === 3,
+        time: code === 0 ? duration || time : time, duration,
+        ended: code === 0,
+      })
+    }
+
     // Mount the official player independently of the optional synchronization
     // script. Use the actual origin (Pages previews and custom domains differ).
     void Promise.resolve()
@@ -237,8 +255,16 @@ export default function YouTubeEmbed({
               } catch {
                 // ignore unsupported rate
               }
+              let code: number | undefined
+              let canResume = false
+              try {
+                code = target.getPlayerState()
+                // Only an untouched UNSTARTED or CUED player may restore a bookmark.
+                canResume = (code === -1 || code === 5) && target.getCurrentTime() === 0
+              } catch { /* Never overwrite native playback if state is unavailable. */ }
               const bridge: YoutubeBridge = {
                 videoId,
+                canResume,
                 play: () => {
                   if (disposed) return
                   watchBuffer()
@@ -255,36 +281,13 @@ export default function YouTubeEmbed({
                 },
               }
               registerRef.current(bridge)
-              if (failed) return
-              stateRef.current({
-                videoId,
-                playing: false,
-                buffering: false,
-                time: bridge.getTime(),
-                duration: bridge.getDuration(),
-              })
+              reportState(code, bridge.getTime(), bridge.getDuration())
             },
             onStateChange: event => {
-              if (disposed) return
-              const code = event.data
-              if (failed && code !== 1) return
-              if (code === 3) watchBuffer()
-              else if (code !== -1) stopWatchingBuffer()
+              // The ready snapshot owns initialization, including an early CUED event.
+              if (disposed || !ready) return
               const target = event.target
-              const time = Number(target.getCurrentTime?.()) || 0
-              const duration = Number(target.getDuration?.()) || 0
-              // 1=PLAYING, 2=PAUSED, 3=BUFFERING, 0=ENDED
-              if (code === 1) {
-                failed = false
-                setEmbedError(null)
-                stateRef.current({ videoId, playing: true, buffering: false, time, duration })
-              } else if (code === 3) {
-                stateRef.current({ videoId, playing: false, buffering: true, time, duration })
-              } else if (code === 0) {
-                stateRef.current({ videoId, playing: false, buffering: false, time: duration || time, duration, ended: true })
-              } else {
-                stateRef.current({ videoId, playing: false, buffering: false, time, duration })
-              }
+              reportState(event.data, Number(target.getCurrentTime?.()) || 0, Number(target.getDuration?.()) || 0)
             },
             onAutoplayBlocked: () => {
               if (!disposed && !failed) {

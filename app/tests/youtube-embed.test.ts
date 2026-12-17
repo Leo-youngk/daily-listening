@@ -13,7 +13,7 @@ const register = vi.fn()
 const update = vi.fn()
 const player: Player = {
   playVideo: vi.fn(), pauseVideo: vi.fn(), seekTo: vi.fn(), setPlaybackRate: vi.fn(),
-  getCurrentTime: () => 37, getDuration: () => 360, loadVideoById: vi.fn(), destroy: vi.fn(),
+  getPlayerState: () => 2, getCurrentTime: () => 37, getDuration: () => 360, loadVideoById: vi.fn(), destroy: vi.fn(),
 }
 const init = vi.fn(function (_: HTMLElement, opts: { events: Events }) {
   events = opts.events

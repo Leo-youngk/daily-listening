@@ -20,6 +20,7 @@ export type LoopMode = 0 | 1 | 3 | 999
 
 export interface YoutubeBridge {
   videoId: string
+  canResume: boolean
   play: () => void
   pause: () => void
   seekTo: (time: number) => void
@@ -417,6 +418,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     flushListenProgress()
     if (youtubeModeRef.current && ytBridgeRef.current) {
       ytBridgeRef.current.pause()
+      // Cleanup runs after the slug changes. Drop the old clock now so unmount
+      // cannot save its time to the next video or override that video's bookmark.
+      if (target !== slugRef.current) {
+        ytBridgeRef.current = null
+        setYoutubeBridgeReady(false)
+      }
     }
     audio.pause()
     listenPositionRef.current = null
@@ -432,12 +439,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setLoopState(0)
     loopRef.current = 0
     loopSentenceRef.current = -1
-    pendingSeekRef.current = startAt
+    const isYoutube = source.startsWith('youtube://')
+    // Keep an explicit seek (including 0) separate from a passive bookmark.
+    pendingSeekRef.current = isYoutube ? requestedAt ?? null : startAt
     ytLastTimeRef.current = startAt
     ytLastDurationRef.current = meta.duration || 0
     setClock({ time: startAt, duration: meta.duration || 0, currentIdx: -1 })
 
-    const isYoutube = source.startsWith('youtube://')
     youtubeModeRef.current = isYoutube
     ytPlayingRef.current = false
     setPlaying(false)
@@ -551,11 +559,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setYoutubeBridgeReady(true)
     if (youtubeModeRef.current) {
       bridge.setRate(rate)
-      const resumeTime = pendingSeekRef.current ?? (ytLastTimeRef.current > 0 ? ytLastTimeRef.current : null)
-      if (resumeTime !== null && resumeTime > 0) {
-        bridge.seekTo(resumeTime)
-        pendingSeekRef.current = null
-      }
+      const requestedTime = pendingSeekRef.current
+      pendingSeekRef.current = null
+      if (requestedTime !== null) bridge.seekTo(requestedTime)
+      else if (bridge.canResume && ytLastTimeRef.current > 0) bridge.seekTo(ytLastTimeRef.current)
       updateClock()
     }
   }, [flushListenProgress, rate, updateClock])
@@ -612,6 +619,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     }
     const onMetadata = () => {
+      if (youtubeModeRef.current) return
       applyPendingSeek()
       updateClock()
     }
@@ -662,6 +670,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setAudioCachePlayback(slugRef.current, false, true)
     }
     const onEnded = () => {
+      if (youtubeModeRef.current) return
       flushListenProgress()
       setPlaying(false)
       setBuffering(false)
@@ -669,6 +678,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       updateCachePolicy()
     }
     const onTimeUpdate = () => {
+      if (youtubeModeRef.current) return
       sampleListenProgress()
       updateClock()
       updateCachePolicy()
