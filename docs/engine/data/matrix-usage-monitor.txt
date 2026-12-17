@@ -1,0 +1,10 @@
+00:35:52 {'rowsWritten': 29052, 'rowsRead': 739097, 'gbs': 2393, 'requests': 21247} 
+00:38:53 {'rowsWritten': 31848, 'rowsRead': 825939, 'gbs': 2694, 'requests': 23817} 
+00:41:54 {'rowsWritten': 34277, 'rowsRead': 915799, 'gbs': 2979, 'requests': 26242} 
+00:44:55 {'rowsWritten': 36665, 'rowsRead': 1004353, 'gbs': 3247, 'requests': 29064} 
+00:47:55 {'rowsWritten': 39007, 'rowsRead': 1069874, 'gbs': 3690, 'requests': 31111} 
+00:50:57 {'rowsWritten': 40503, 'rowsRead': 1112831, 'gbs': 4082, 'requests': 33115} 
+00:53:57 {'rowsWritten': 42261, 'rowsRead': 1166259, 'gbs': 4431, 'requests': 34983} 
+00:56:58 {'rowsWritten': 44417, 'rowsRead': 1212381, 'gbs': 4829, 'requests': 37054} 
+00:59:58 {'rowsWritten': 46253, 'rowsRead': 1226044, 'gbs': 5291, 'requests': 37816} 
+01:03:00 {'rowsWritten': 46253, 'rowsRead': 1231870, 'gbs': 5419, 'requests': 38013} 

@@ -44,7 +44,7 @@
 - **观测方式**：脚本像客户端一样轮询（`run_matrix.py`）。
   - 前 28 分钟由脚本记录“英文出现、首条中文、完成”的时间。
   - 之后完成的节目，完成时间取自引擎记录的 `translationDoneAt`，同样从导入时刻算起。
-- **原始数据**：`data/matrix-client.json`（客户端观测）、`data/matrix-server.json`（每集的服务端指标与费用）、`data/matrix-usage-monitor.log`（账户用量）。
+- **原始数据**：`data/matrix-client.json`（客户端观测）、`data/matrix-server.json`（每集的服务端指标与费用）、`data/matrix-usage-monitor.txt`（账户用量）。
 - **矩阵构成**（满足需求文档 ≥30 集、≥6 集超过 120 分钟、≥3 集超过 180 分钟）：
   - 新导入并需要翻译的节目中，超过 120 分钟的 9 集，超过 180 分钟的 4 集（最长 316 分钟）。不算异常内容和重复导入。
   - 另有 3 集重复导入、4 集异常内容。
