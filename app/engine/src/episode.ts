@@ -90,7 +90,7 @@ interface WorkItem {
   key: string
 }
 
-export const CODE_VERSION = '2026-12-17.2'
+export const CODE_VERSION = '2026-12-17.3'
 /**
  * Storage calls per minute per episode that no real workload reaches (a full batch commit is
  * at most ~2 calls per line, and an episode commits at most a couple of batches per second).
@@ -1632,15 +1632,33 @@ export class EpisodeEngine extends DurableObject<Env> {
   private async translateBatch(plan: BatchPlan, batch: EngineCue[], repair: boolean): Promise<boolean> {
     const cues = this.cues()
     const index = this.cueCache!.index
+    // Lines that have used up their attempts are settled (original text kept) without another model call.
+    if (batch.every(cue => this.keepsOriginal(cue, this.failAttempts.get(cue.id) ?? 0))) {
+      const settle = primaryProvider(this.env) ?? fallbackProvider(this.env)
+      if (settle) {
+        this.commitTranslations(batch, new Map(), settle, this.glossary(), repair, 'max_attempts')
+        return true
+      }
+    }
     // A line the primary model keeps failing gets one try on the fallback model.
-    const choice = await this.chooseProvider(plan.priority, (this.failAttempts.get(plan.cueIds[0]) ?? 0) >= 5)
+    const stubborn = (this.failAttempts.get(plan.cueIds[0]) ?? 0) >= 5
+    let choice = await this.chooseProvider(plan.priority, stubborn)
     if (!choice) return false
-    const { provider } = choice
     const chars = batch.reduce((n, c) => n + c.en.length, 0)
     if (choice.fallback) {
       const day = await this.gateStub().reserve(`fallback-chars:${today()}`, chars, budgets(this.env).fallbackCharsPerDay)
-      if (!day.ok) { this.setMeta('retryAt', Date.now() + 10 * 60_000); return false }
+      if (!day.ok) {
+        // No fallback budget today: a stubborn line goes back to the primary model rather than waiting
+        // for tomorrow (its attempts keep counting, so it is settled after LINE_MAX_ATTEMPTS).
+        const primary = primaryProvider(this.env)
+        if (!stubborn || !primary || this.meta<number>('primaryBrokenUntil', 0) > Date.now()) {
+          this.setMeta('retryAt', Date.now() + 10 * 60_000)
+          return false
+        }
+        choice = { provider: primary, fallback: false }
+      }
     }
+    const { provider } = choice
     const lease = await this.acquire(provider, plan.priority, plan.priority <= 1 ? 8_000 : 45_000)
     if (!lease) {
       if (choice.fallback) await this.gateStub().adjust(`fallback-chars:${today()}`, -chars).catch(() => {})
@@ -1723,6 +1741,13 @@ export class EpisodeEngine extends DurableObject<Env> {
     return true
   }
 
+  /** A line the models keep returning nothing for, which is settled by keeping its original text. */
+  private keepsOriginal(cue: EngineCue, failed: number): boolean {
+    return (failed >= 2 && repeatedSound(cue.en))
+      || (failed >= 6 && cue.en.split(/\s+/).length <= 4)
+      || failed >= LINE_MAX_ATTEMPTS
+  }
+
   private commitTranslations(batch: EngineCue[], received: Map<string, string>, provider: ProviderSpec, glossary: GlossaryEntry[], repair: boolean, error = 'missing') {
     const done = this.translatedIds()
     const lines = this.translations()
@@ -1740,9 +1765,7 @@ export class EpisodeEngine extends DurableObject<Env> {
       // Lines the models keep returning nothing for keep their original text instead of retrying forever:
       // sound effects ("Doom Doom Doom Boom Boom") after 2 failures, very short lines (names, brands,
       // interjections) after 6, and any line after LINE_MAX_ATTEMPTS, so the episode finishes and costs stay bounded.
-      if (!row.zh && ((failed >= 2 && repeatedSound(row.cue.en))
-        || (failed >= 6 && row.cue.en.split(/\s+/).length <= 4)
-        || failed >= LINE_MAX_ATTEMPTS)) {
+      if (!row.zh && this.keepsOriginal(row.cue, failed)) {
         row.zh = row.cue.en
         kept = true
       }
