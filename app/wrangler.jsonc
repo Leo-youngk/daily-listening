@@ -13,5 +13,9 @@
   // 同源 R2 存储桶：存放内置节目音频与切句原声（scripts/deploy_audio_r2.py 上传至此）
   "r2_buckets": [
     { "binding": "AUDIO", "bucket_name": "daily-listening-audio" }
+  ],
+  // 后台字幕与翻译引擎（app/engine，独立 Worker）。PWA 经 /api/engine/* 同源访问。
+  "services": [
+    { "binding": "ENGINE", "service": "daily-listening-engine" }
   ]
 }

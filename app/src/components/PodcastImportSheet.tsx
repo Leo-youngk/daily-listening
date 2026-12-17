@@ -17,7 +17,6 @@ import {
   importLocalAudioEpisode,
   importRemoteEpisode,
   importYoutubeEpisode,
-  refreshYoutubeEpisodeCaptions,
   isYoutubeUrl,
   searchPodcasts,
   searchYoutubeVideos,
@@ -268,14 +267,8 @@ export default function PodcastImportSheet({
       // The search result already has everything the iframe and library need.
       // Persist it first, then share one caption job with the player after navigation.
       const video = { ...result, sourceUrl: result.url, audioUrl: '', hasCaptions: false, sentences: [] }
+      // Captions and translation are fetched by the background engine after import.
       const saved = await importYoutubeEpisode(video, playlistId)
-      if (!saved.sentences.length) {
-        void refreshYoutubeEpisodeCaptions(saved.slug).catch(error => {
-          if (isOpenRef.current && !playOnImport && !controller.signal.aborted) {
-            setYtError(`${saved.title} 已导入。${error instanceof Error ? error.message : '英文字幕可在播放页重试。'}`)
-          }
-        })
-      }
       if (controller.signal.aborted || !isOpenRef.current) return
       setImportedIds(prev => new Set(prev).add(video.videoId))
       if (playOnImport) {

@@ -3,6 +3,13 @@ import 'fake-indexeddb/auto'
 import { afterEach,beforeEach,expect,it,vi } from 'vitest'
 import { db } from '../src/lib/db'
 import { importYoutubeEpisode,refreshYoutubeEpisodeCaptions } from '../src/lib/podcasts'
+
+// These tests cover the in-app fallback used when the background engine is unreachable.
+vi.mock('../src/lib/engine-client', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/lib/engine-client')>(),
+  registerWithEngine: vi.fn(async () => false),
+  forgetEngineEpisode: vi.fn(),
+}))
 const video={videoId:'-d1dvrj_fMk',title:'Test',author:'Jay Shetty Podcast',duration:3262,cover:'',sourceUrl:'https://www.youtube.com/watch?v=-d1dvrj_fMk',audioUrl:'',sentences:[],hasCaptions:false}
 beforeEach(()=>vi.stubGlobal('window',{dispatchEvent:vi.fn()}))
 afterEach(async()=>{vi.unstubAllGlobals();await db.customEpisodes.clear()})

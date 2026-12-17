@@ -43,6 +43,10 @@ jobs:
         working-directory: app
         run: npm run typecheck
 
+      - name: 后台引擎类型检查
+        working-directory: app
+        run: npm run engine:typecheck
+
       - name: 单元测试
         working-directory: app
         run: npm test
@@ -63,7 +67,22 @@ jobs:
         working-directory: app
         run: npx wrangler pages functions build --outdir=.wrangler/fnbuild
 
+      - name: 校验后台引擎能打包
+        working-directory: app
+        run: npx wrangler deploy -c engine/wrangler.jsonc --dry-run --outdir=.wrangler/enginebuild
+
       # 只有推到 main 才真的发版；PR 只跑到构建为止
+      # 引擎（独立 Worker + D1 迁移）先于 Pages 发布；Pages 通过服务绑定 ENGINE 调用它。
+      # 需要 CLOUDFLARE_API_TOKEN 具备 Workers Scripts / D1 / Queues 编辑权限；缺权限时不阻断 Pages 发布。
+      - name: 部署后台引擎
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        continue-on-error: true
+        working-directory: app
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npm run engine:deploy
+
       - name: 部署到 Cloudflare Pages
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         working-directory: app

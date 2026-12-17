@@ -64,6 +64,18 @@
 
 ---
 
+## 后台字幕与翻译引擎（Worker `daily-listening-engine`）
+
+导入节目后的字幕获取、整集翻译和缺口 ASR 在独立的 Worker 里运行（每个节目一个 Durable Object），Pages 通过服务绑定 `ENGINE` 访问它（`/api/engine/*`）。详细说明见 [docs/engine/README.md](docs/engine/README.md)。
+
+1. 资源（已在当前账户创建）：D1 `daily-listening-engine`、Queue `daily-listening-lanes` 与死信队列 `daily-listening-lanes-dlq`、R2 `daily-listening-audio`（前缀 `engine/v1/`）。
+2. 部署：在 `app/` 下执行 `npm run engine:deploy`（先做 D1 迁移，再部署 Worker）。
+3. Worker Secrets（`npx wrangler secret put <名称> -c engine/wrangler.jsonc`）：`LING_API_KEY`、`APIFY_API_TOKEN`、`APIFY_WEBHOOK_SECRET`、`ADMIN_TOKEN`。
+4. GitHub Actions 会先部署引擎再部署 Pages。仓库 Secret `CLOUDFLARE_API_TOKEN` 需要额外具备 Workers Scripts、D1、Queues 的编辑权限；权限不足时引擎这一步失败，但不阻断 Pages 发布。
+5. 回滚：`npx wrangler rollback -c engine/wrangler.jsonc`。引擎不可用时，新客户端自动退回原来的应用内流程。
+
+---
+
 ## 线上验收检查清单
 
 部署完成后访问你的 `*.pages.dev` 或自定义域名，验证以下接口返回 200：

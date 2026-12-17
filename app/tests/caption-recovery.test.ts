@@ -8,6 +8,14 @@ import { deleteCustomEpisode, importRemoteEpisode, importYoutubeEpisode, refresh
 import { TranslationScheduler, selectNextTranslationBatch, translationScheduler } from '../src/lib/translation-scheduler'
 import { computeSourceRevision, resetTranslationStoreForTests, saveSentenceTranslations } from '../src/lib/translation-store'
 
+// These tests cover the in-app fallback used when the background engine is unreachable.
+vi.mock('../src/lib/engine-client', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/lib/engine-client')>(),
+  registerWithEngine: vi.fn(async () => false),
+  forgetEngineEpisode: vi.fn(),
+}))
+
+
 const videoId = 'arj7oStGLkU'
 const root = 'https://www.youtube.com/api/timedtext?v=' + videoId
 const english = { languageCode: 'en', baseUrl: root + '&lang=en' }
@@ -167,7 +175,7 @@ it('starts translation at the saved listening position when new subtitles are co
     videoId, title: 'Saved position', author: '', duration: 500,
     cover: '', sourceUrl: '', audioUrl: '', sentences, hasCaptions: true,
   })
-  expect(ensure).toHaveBeenCalledWith(expect.objectContaining({ episodeId: slug, currentTime: 205, playbackRate: 1.5 }))
+  await vi.waitFor(() => expect(ensure).toHaveBeenCalledWith(expect.objectContaining({ episodeId: slug, currentTime: 205, playbackRate: 1.5 })))
 })
 
 it('keeps a pending visible-line translation across progressive ASR appends, aborting only when early text changes', async () => {

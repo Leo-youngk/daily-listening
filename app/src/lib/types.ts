@@ -57,6 +57,10 @@ export interface ManifestItem {
   timestampsUnaligned?: boolean
   /** 导入的 YouTube 11 位视频 ID */
   youtubeId?: string
+  /** 后台引擎负责这一集的字幕与翻译时存在 */
+  engineId?: string
+  /** 本地已应用的引擎字幕版本 */
+  engineRev?: string
   captionSource?: 'track' | 'panel' | 'publisher' | 'rss' | 'asr'
 }
 
@@ -68,6 +72,8 @@ export interface Sentence {
   zh: string
   /** 词级时间轴，下标与 tokenizeSentence(en) 一一对应，扁平存 [start,end,start,end,...] */
   w?: number[]
+  /** 后台引擎的稳定句子 ID（跨字幕版本不变） */
+  cid?: string
 }
 
 /** 节目官方给出的重点词（BBC Vocabulary / Thinking in English Vocabulary） */

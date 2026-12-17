@@ -1,0 +1,1139 @@
+{
+ "startedAt": 1797466063.9476447,
+ "wallMin": 28.1,
+ "pending": [
+  "Lex #498 Roman Empire",
+  "Lex #501 DHH",
+  "Lex #487 Ancient Civilizations",
+  "Huberman · Daniel Lieberman",
+  "Huberman · Healthy Gamer",
+  "Huberman · Arthur Brooks",
+  "DOAC · Jeremiah Johnston",
+  "DOAC · Michael Cembalest",
+  "DOAC · Andrew Huberman",
+  "BBC 6 Minute English · stress",
+  "Shorts · pronunciation",
+  "Podnews Daily - podcast industry and podcasting news · Podcast Review select the 10 Best Podcas",
+  "Podnews Daily - podcast industry and podcasting news · Ad growth to slow in 2027, says new WARC",
+  "Podcasting 2.0 · Episode 280: \"Cridle Tickle\"",
+  "Podcasting 2.0 · Episode 279: \"Going Modal!\"",
+  "Podcasting 2.0 · Episode 278: \"1 Billion Tokens!\"",
+  "The Daily · A New, Fragile Coalition Takes Power in ",
+  "Hidden Brain · Learning to Let Things Go"
+ ],
+ "results": [
+  {
+   "label": "Lex #499 Gary Gallagher",
+   "category": "Lex Fridman",
+   "durationMedia": 13578,
+   "note": "",
+   "create_ms": 490,
+   "startOffset": 0.0,
+   "t0": 1797466063.9495792,
+   "seq": 121,
+   "rev": "r2bb_2b60e068ceb908d7",
+   "gotZh": 3001,
+   "episodeId": "yt_XyXBwO5jYpw",
+   "captions_s": 2.8,
+   "first_zh_s": 7.0,
+   "done_s": 337.5,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 2999,
+   "total": 2999,
+   "coverage": 1,
+   "missing": [],
+   "source": "native",
+   "native": "track",
+   "nativeMs": 831,
+   "peakInflight": 9,
+   "batches": 127,
+   "rateLimited": 6,
+   "errors": {
+    "err_rate_limit": 6
+   },
+   "apifyRuns": 0,
+   "apifyUsd": 0,
+   "aiUsd": 0.09837,
+   "tokensIn": 124672,
+   "tokensOut": 67741,
+   "requests": 128,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     null
+    ],
+    [
+     "glossary",
+     "done",
+     null
+    ]
+   ],
+   "fails": {
+    "n": 8,
+    "maxAttempts": 1,
+    "nextAt": 1797466394426
+   },
+   "repairs": [
+    {
+     "flag": "english",
+     "done": 0,
+     "n": 1
+    },
+    {
+     "flag": "glossary",
+     "done": 0,
+     "n": 135
+    },
+    {
+     "flag": "glossary",
+     "done": 1,
+     "n": 54
+    },
+    {
+     "flag": "numbers",
+     "done": 0,
+     "n": 5
+    },
+    {
+     "flag": "numbers",
+     "done": 1,
+     "n": 2
+    }
+   ]
+  },
+  {
+   "label": "Lex #498 Roman Empire",
+   "category": "Lex Fridman",
+   "durationMedia": 13907,
+   "note": "",
+   "create_ms": 401,
+   "startOffset": 0.4,
+   "t0": 1797466064.3510165,
+   "seq": 94,
+   "rev": "r28j_fb67c82f9c12626c",
+   "gotZh": 2126,
+   "episodeId": "yt_pv1TUJSEM2k",
+   "captions_s": 9.4,
+   "first_zh_s": 38.9
+  },
+  {
+   "label": "Lex #501 DHH",
+   "category": "Lex Fridman",
+   "durationMedia": 18951,
+   "note": "",
+   "create_ms": 325,
+   "startOffset": 0.8,
+   "t0": 1797466064.7526233,
+   "seq": 91,
+   "rev": "r33b_de40db37e3998f42",
+   "gotZh": 2247,
+   "episodeId": "yt_NYFGCESmikA",
+   "captions_s": 9.1,
+   "first_zh_s": 19.9
+  },
+  {
+   "label": "Lex #487 Ancient Civilizations",
+   "category": "Lex Fridman",
+   "durationMedia": 7513,
+   "note": "",
+   "create_ms": 353,
+   "startOffset": 1.2,
+   "t0": 1797466065.153528,
+   "seq": 3,
+   "rev": "r12t_74101f8da306c8b2",
+   "gotZh": 40,
+   "episodeId": "yt__bBRVNkAfkQ",
+   "captions_s": 2.6,
+   "first_zh_s": 6.8
+  },
+  {
+   "label": "Huberman · Daniel Lieberman",
+   "category": "长访谈 / 自动字幕",
+   "durationMedia": 8831,
+   "note": "",
+   "create_ms": 396,
+   "startOffset": 1.6,
+   "t0": 1797466065.5544102,
+   "seq": 44,
+   "rev": "r1ju_fcea5e506f5c8522",
+   "gotZh": 912,
+   "episodeId": "yt_FKK-gwyFvz8",
+   "captions_s": 2.7,
+   "first_zh_s": 6.9
+  },
+  {
+   "label": "Huberman · Healthy Gamer",
+   "category": "长访谈 / 自动字幕",
+   "durationMedia": 11324,
+   "note": "",
+   "create_ms": 367,
+   "startOffset": 2.0,
+   "t0": 1797466065.955126,
+   "seq": 36,
+   "rev": "r1w8_ee1afb21c911f031",
+   "gotZh": 816,
+   "episodeId": "yt_9G2MRFs4vac",
+   "captions_s": 9.3,
+   "first_zh_s": 39.0
+  },
+  {
+   "label": "Huberman · Arthur Brooks",
+   "category": "长访谈 / 自动字幕",
+   "durationMedia": 10199,
+   "note": "",
+   "create_ms": 417,
+   "startOffset": 2.4,
+   "t0": 1797466066.3558242,
+   "seq": 23,
+   "rev": "r21n_7a5e058d928c56f2",
+   "gotZh": 523,
+   "episodeId": "yt_Gk2ArbsrZwE",
+   "captions_s": 2.8,
+   "first_zh_s": 7.1
+  },
+  {
+   "label": "DOAC · Jeremiah Johnston",
+   "category": "长访谈 / 自动字幕",
+   "durationMedia": 8219,
+   "note": "",
+   "create_ms": 330,
+   "startOffset": 2.8,
+   "t0": 1797466066.7566557,
+   "seq": 57,
+   "rev": "r1mh_3ab1f2d0977c5443",
+   "gotZh": 1608,
+   "episodeId": "yt_12IVOM1pccw",
+   "captions_s": 8.9,
+   "first_zh_s": 38.9
+  },
+  {
+   "label": "DOAC · Michael Cembalest",
+   "category": "长访谈 / 自动字幕",
+   "durationMedia": 7098,
+   "note": "",
+   "create_ms": 404,
+   "startOffset": 3.2,
+   "t0": 1797466067.1575375,
+   "seq": 9,
+   "rev": "r12q_fee713114cc134cd",
+   "gotZh": 144,
+   "episodeId": "yt_H09zz0PMOIQ",
+   "captions_s": 2.6,
+   "first_zh_s": 8.9
+  },
+  {
+   "label": "DOAC · Andrew Huberman",
+   "category": "长访谈 / 自动字幕",
+   "durationMedia": 8208,
+   "note": "",
+   "create_ms": 448,
+   "startOffset": 3.6,
+   "t0": 1797466067.5583534,
+   "seq": 23,
+   "rev": "r1kr_094d066dc53824c6",
+   "gotZh": 544,
+   "episodeId": "yt_MGxcosNuC8k",
+   "captions_s": 3.2,
+   "first_zh_s": 9.5
+  },
+  {
+   "label": "TED · Tim Urban procrastinator",
+   "category": "人工字幕",
+   "durationMedia": 844,
+   "note": "replaces PY9DcIMGxMs (already used by fault tests)",
+   "create_ms": 386,
+   "startOffset": 4.0,
+   "t0": 1797466067.959425,
+   "seq": 21,
+   "rev": "r43_c06e0cdc66c2cf99",
+   "gotZh": 147,
+   "episodeId": "yt_arj7oStGLkU",
+   "captions_s": 2.6,
+   "first_zh_s": 11.1,
+   "done_s": 1333.5,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 147,
+   "total": 147,
+   "coverage": 1,
+   "missing": [],
+   "source": "native",
+   "native": "track",
+   "nativeMs": 723,
+   "peakInflight": 8,
+   "batches": 21,
+   "rateLimited": 1,
+   "errors": {
+    "err_rate_limit": 1
+   },
+   "apifyRuns": 0,
+   "apifyUsd": 0,
+   "aiUsd": 0.00598,
+   "tokensIn": 10155,
+   "tokensOut": 3256,
+   "requests": 21,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     null
+    ],
+    [
+     "glossary",
+     "failed",
+     "gate"
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": []
+  },
+  {
+   "label": "TED · Shawn Achor happy secret",
+   "category": "人工字幕",
+   "durationMedia": 741,
+   "note": "replaces -moW9jvvMr4 (already used by fault tests)",
+   "create_ms": 426,
+   "startOffset": 4.4,
+   "t0": 1797466068.360127,
+   "seq": 22,
+   "rev": "r3p_0ac10adbccf367f8",
+   "gotZh": 133,
+   "episodeId": "yt_fLJsdqxnZb0",
+   "captions_s": 2.6,
+   "first_zh_s": 11.0,
+   "done_s": 1512.1,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 133,
+   "total": 133,
+   "coverage": 1,
+   "missing": [],
+   "source": "native",
+   "native": "track",
+   "nativeMs": 867,
+   "peakInflight": 8,
+   "batches": 22,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 0,
+   "apifyUsd": 0,
+   "aiUsd": 0.00638,
+   "tokensIn": 10973,
+   "tokensOut": 3436,
+   "requests": 23,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     null
+    ],
+    [
+     "glossary",
+     "done",
+     null
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": [
+    {
+     "flag": "glossary",
+     "done": 0,
+     "n": 1
+    }
+   ]
+  },
+  {
+   "label": "BBC 6 Minute English · stress",
+   "category": "人工字幕",
+   "durationMedia": 375,
+   "note": "replaces _5siHrpPnmw (already used by fault tests)",
+   "create_ms": 405,
+   "startOffset": 4.8,
+   "t0": 1797466068.7609022,
+   "seq": 8,
+   "rev": "r23_da1ac8320c5dda5d",
+   "gotZh": 74,
+   "episodeId": "yt_QdE63sYqwd8",
+   "captions_s": 2.6,
+   "first_zh_s": 13.1
+  },
+  {
+   "label": "BBC 6 Minute English · speaking",
+   "category": "人工字幕",
+   "durationMedia": 408,
+   "note": "",
+   "create_ms": 376,
+   "startOffset": 5.2,
+   "t0": 1797466069.1620376,
+   "seq": 9,
+   "rev": "r24_dc8d0a0e69911f58",
+   "gotZh": 76,
+   "episodeId": "yt_YAsDeXcYyTg",
+   "captions_s": 11.1,
+   "first_zh_s": 19.5,
+   "done_s": 1342.1,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 76,
+   "total": 76,
+   "coverage": 1,
+   "missing": [],
+   "source": "apify:zinin",
+   "native": "blocked",
+   "nativeMs": 2702,
+   "peakInflight": 9,
+   "batches": 9,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 1,
+   "apifyUsd": 0,
+   "aiUsd": 0.00279,
+   "tokensIn": 4260,
+   "tokensOut": 1683,
+   "requests": 9,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     "superseded"
+    ],
+    [
+     "apify:0",
+     "done",
+     "SUCCEEDED:track"
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": [
+    {
+     "flag": "english",
+     "done": 0,
+     "n": 1
+    }
+   ]
+  },
+  {
+   "label": "Short film with silent gap",
+   "category": "人工字幕",
+   "durationMedia": 240,
+   "note": "",
+   "create_ms": 392,
+   "startOffset": 5.6,
+   "t0": 1797466069.562753,
+   "seq": 3,
+   "rev": "r12_ec4312e80fbfdeda",
+   "gotZh": 38,
+   "episodeId": "yt_tkkFeFcmTjU",
+   "captions_s": 9.2,
+   "first_zh_s": 41.1,
+   "done_s": 1105.4,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 38,
+   "total": 38,
+   "coverage": 1,
+   "missing": [],
+   "source": "apify:zinin",
+   "native": "blocked",
+   "nativeMs": 2621,
+   "peakInflight": 7,
+   "batches": 3,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 1,
+   "apifyUsd": 0,
+   "aiUsd": 0.0009,
+   "tokensIn": 1326,
+   "tokensOut": 555,
+   "requests": 3,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     "superseded"
+    ],
+    [
+     "apify:0",
+     "done",
+     "SUCCEEDED:track"
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": []
+  },
+  {
+   "label": "Shorts · pronunciation",
+   "category": "仅自动字幕",
+   "durationMedia": 61,
+   "note": "",
+   "create_ms": 446,
+   "startOffset": 6.0,
+   "t0": 1797466069.963346,
+   "seq": 1,
+   "rev": "rm_06a37ecc67a25ebe",
+   "gotZh": 12,
+   "episodeId": "yt_pLPyP91KfCE",
+   "captions_s": 2.7,
+   "first_zh_s": 36.6
+  },
+  {
+   "label": "Podnews Daily - podcast industry and podcasting news · Podcast Review select the 10 Best Podcas",
+   "category": "官方 / RSS 文稿",
+   "durationMedia": 307,
+   "note": "VTT",
+   "create_ms": 387,
+   "startOffset": 6.4,
+   "t0": 1797466070.363942,
+   "seq": 3,
+   "rev": "r18_4f4332e80209a3ca",
+   "gotZh": 14,
+   "episodeId": "pod_8f0f2c95f7e04646",
+   "captions_s": 0.5,
+   "first_zh_s": 11.1
+  },
+  {
+   "label": "Podnews Daily - podcast industry and podcasting news · Ad growth to slow in 2027, says new WARC",
+   "category": "官方 / RSS 文稿",
+   "durationMedia": 299,
+   "note": "VTT",
+   "create_ms": 442,
+   "startOffset": 6.8,
+   "t0": 1797466070.7645082,
+   "seq": 3,
+   "rev": "r18_100363d6ddd086b2",
+   "gotZh": 22,
+   "episodeId": "pod_0943604e9098c76f",
+   "captions_s": 0.6,
+   "first_zh_s": 11.1
+  },
+  {
+   "label": "Podcasting 2.0 · Episode 280: \"Cridle Tickle\"",
+   "category": "官方 / RSS 文稿",
+   "durationMedia": 5494,
+   "note": "SRT",
+   "create_ms": 437,
+   "startOffset": 7.2,
+   "t0": 1797466071.1651635,
+   "seq": 48,
+   "rev": "r14m_e27e5bef0466a113",
+   "gotZh": 1420,
+   "episodeId": "pod_09f38d53ec77be19",
+   "captions_s": 2.8,
+   "first_zh_s": 15.5
+  },
+  {
+   "label": "Podcasting 2.0 · Episode 279: \"Going Modal!\"",
+   "category": "官方 / RSS 文稿",
+   "durationMedia": 5718,
+   "note": "SRT",
+   "create_ms": 339,
+   "startOffset": 7.6,
+   "t0": 1797466071.5657938,
+   "seq": 50,
+   "rev": "r1bx_09894029c2109be2",
+   "gotZh": 1683,
+   "episodeId": "pod_aa8df1099fea9da7",
+   "captions_s": 2.6,
+   "first_zh_s": 36.4
+  },
+  {
+   "label": "Podcasting 2.0 · Episode 278: \"1 Billion Tokens!\"",
+   "category": "官方 / RSS 文稿",
+   "durationMedia": 6293,
+   "note": "SRT",
+   "create_ms": 429,
+   "startOffset": 8.0,
+   "t0": 1797466071.9665406,
+   "seq": 25,
+   "rev": "r1hn_2225052e892efd71",
+   "gotZh": 890,
+   "episodeId": "pod_cc6a3bb1fd02d965",
+   "captions_s": 2.6,
+   "first_zh_s": 15.4
+  },
+  {
+   "label": "The Daily · A New, Fragile Coalition Takes Power in ",
+   "category": "无字幕 / ASR",
+   "durationMedia": 1918,
+   "note": "MP3 via 6 redirects",
+   "create_ms": 321,
+   "startOffset": 8.4,
+   "t0": 1797466072.3672407,
+   "seq": 0,
+   "rev": null,
+   "gotZh": 0,
+   "episodeId": "pod_99331a0c86a14501"
+  },
+  {
+   "label": "Freakonomics Radio · Is Screen Time as Poisonous as We Think?",
+   "category": "无字幕 / ASR",
+   "durationMedia": 2450,
+   "note": "",
+   "create_ms": 402,
+   "startOffset": 8.8,
+   "t0": 1797466072.767886,
+   "seq": 38,
+   "rev": "rgb_288fb6dc270b43d9",
+   "gotZh": 587,
+   "episodeId": "pod_a9680c4bed8f6a39",
+   "captions_s": 968.1,
+   "first_zh_s": 968.1,
+   "done_s": 1528.2,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 587,
+   "total": 587,
+   "coverage": 1,
+   "missing": [],
+   "source": "whisper",
+   "native": null,
+   "nativeMs": null,
+   "peakInflight": 9,
+   "batches": 38,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 0,
+   "apifyUsd": 0,
+   "aiUsd": 0.02082,
+   "tokensIn": 27207,
+   "tokensOut": 14059,
+   "requests": 39,
+   "fallbackRequests": 0,
+   "asrSec": 3053.4,
+   "jobs": [
+    [
+     "rss",
+     "done",
+     "no_transcript"
+    ],
+    [
+     "asr_probe",
+     "done",
+     null
+    ],
+    [
+     "glossary",
+     "done",
+     null
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": [
+    {
+     "flag": "english",
+     "done": 0,
+     "n": 33
+    },
+    {
+     "flag": "glossary",
+     "done": 0,
+     "n": 6
+    },
+    {
+     "flag": "numbers",
+     "done": 0,
+     "n": 1
+    }
+   ]
+  },
+  {
+   "label": "Hidden Brain · Learning to Let Things Go",
+   "category": "无字幕 / ASR",
+   "durationMedia": 2963,
+   "note": "",
+   "create_ms": 472,
+   "startOffset": 9.2,
+   "t0": 1797466073.168708,
+   "seq": 34,
+   "rev": "rhm_5c616043b4dabea7",
+   "gotZh": 572,
+   "episodeId": "pod_dc5f6c32da291399",
+   "captions_s": 974.6,
+   "first_zh_s": 982.6
+  },
+  {
+   "label": "Invalid / unavailable video",
+   "category": "异常",
+   "durationMedia": 0,
+   "note": "expect unavailable",
+   "create_ms": 390,
+   "startOffset": 9.6,
+   "t0": 1797466073.5694256,
+   "seq": 0,
+   "rev": null,
+   "gotZh": 0,
+   "episodeId": "yt_aaaaaaaaaaa",
+   "done_s": 9.1,
+   "finished": true,
+   "captions": "unavailable",
+   "captionDetail": "video_unavailable",
+   "translation": "waiting",
+   "translated": 0,
+   "total": 0,
+   "coverage": null,
+   "missing": null,
+   "source": null,
+   "native": "unavailable",
+   "nativeMs": 471,
+   "peakInflight": null,
+   "batches": null,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 1,
+   "apifyUsd": 0,
+   "aiUsd": 0,
+   "tokensIn": 0,
+   "tokensOut": 0,
+   "requests": 0,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     "unavailable"
+    ],
+    [
+     "apify:0",
+     "done",
+     "SUCCEEDED:unavailable"
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": []
+  },
+  {
+   "label": "No captions (10.5 h gameplay)",
+   "category": "异常",
+   "durationMedia": 37748,
+   "note": "expect no_captions",
+   "create_ms": 416,
+   "startOffset": 10.0,
+   "t0": 1797466073.9701772,
+   "seq": 0,
+   "rev": null,
+   "gotZh": 0,
+   "episodeId": "yt_Dy3VtjcHdCs",
+   "done_s": 9.0,
+   "finished": true,
+   "captions": "no_captions",
+   "captionDetail": null,
+   "translation": "waiting",
+   "translated": 0,
+   "total": 0,
+   "coverage": null,
+   "missing": null,
+   "source": null,
+   "native": "no_captions",
+   "nativeMs": 751,
+   "peakInflight": null,
+   "batches": null,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 1,
+   "apifyUsd": 0,
+   "aiUsd": 0,
+   "tokensIn": 0,
+   "tokensOut": 0,
+   "requests": 0,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     "no_captions"
+    ],
+    [
+     "apify:0",
+     "done",
+     "SUCCEEDED:no_captions"
+    ],
+    [
+     "publisher",
+     "done",
+     "none"
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": []
+  },
+  {
+   "label": "Chinese video without captions",
+   "category": "异常",
+   "durationMedia": 362,
+   "note": "expect no_captions",
+   "create_ms": 330,
+   "startOffset": 10.4,
+   "t0": 1797466074.3708956,
+   "seq": 0,
+   "rev": null,
+   "gotZh": 0,
+   "episodeId": "yt_u-aWZCBPEFo",
+   "done_s": 11.1,
+   "finished": true,
+   "captions": "no_captions",
+   "captionDetail": null,
+   "translation": "waiting",
+   "translated": 0,
+   "total": 0,
+   "coverage": null,
+   "missing": null,
+   "source": null,
+   "native": "no_captions",
+   "nativeMs": 716,
+   "peakInflight": null,
+   "batches": null,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 1,
+   "apifyUsd": 0,
+   "aiUsd": 0,
+   "tokensIn": 0,
+   "tokensOut": 0,
+   "requests": 0,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     "no_captions"
+    ],
+    [
+     "apify:0",
+     "done",
+     "SUCCEEDED:no_captions"
+    ],
+    [
+     "publisher",
+     "done",
+     "none"
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": []
+  },
+  {
+   "label": "Music only ([Music] cues)",
+   "category": "异常",
+   "durationMedia": 3880,
+   "note": "expect complete, near-zero speech",
+   "create_ms": 398,
+   "startOffset": 10.8,
+   "t0": 1797466074.771558,
+   "seq": 1,
+   "rev": "r1_1c03524e308fa83d",
+   "gotZh": 1,
+   "episodeId": "yt_C5dOIYD7TeU",
+   "captions_s": 2.6,
+   "first_zh_s": 11.0,
+   "done_s": 11.0,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 1,
+   "total": 1,
+   "coverage": 1,
+   "missing": [],
+   "source": "native",
+   "native": "track",
+   "nativeMs": 811,
+   "peakInflight": 3,
+   "batches": 1,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 0,
+   "apifyUsd": 0,
+   "aiUsd": 7e-05,
+   "tokensIn": 215,
+   "tokensOut": 10,
+   "requests": 1,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     null
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": []
+  },
+  {
+   "label": "Lex #506 (already processed)",
+   "category": "重复导入",
+   "durationMedia": 13202,
+   "note": "expect cached",
+   "create_ms": 488,
+   "startOffset": 11.2,
+   "t0": 1797466075.1721225,
+   "seq": 2438,
+   "rev": "r1v7_3fa8123b6518ab1c",
+   "gotZh": 2419,
+   "episodeId": "yt_69lmLakvDdE",
+   "captions_s": 0.8,
+   "first_zh_s": 0.8,
+   "done_s": 0.8,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 2419,
+   "total": 2419,
+   "coverage": 1,
+   "missing": [],
+   "source": "native",
+   "native": "track",
+   "nativeMs": 704,
+   "peakInflight": 6,
+   "batches": 512,
+   "rateLimited": 10,
+   "errors": {
+    "err_rate_limit": 10
+   },
+   "apifyRuns": 0,
+   "apifyUsd": 0,
+   "aiUsd": 0.13747,
+   "tokensIn": 256422,
+   "tokensOut": 63990,
+   "requests": 513,
+   "fallbackRequests": 268,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     null
+    ],
+    [
+     "glossary",
+     "done",
+     null
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": [
+    {
+     "flag": "duplicate",
+     "done": 1,
+     "n": 1
+    },
+    {
+     "flag": "english",
+     "done": 1,
+     "n": 5
+    },
+    {
+     "flag": "glossary",
+     "done": 1,
+     "n": 27
+    }
+   ]
+  },
+  {
+   "label": "Lex #504 (already processed)",
+   "category": "重复导入",
+   "durationMedia": 10429,
+   "note": "expect cached",
+   "create_ms": 226,
+   "startOffset": 11.6,
+   "t0": 1797466075.5726516,
+   "seq": 1813,
+   "rev": "r1e2_88a9a5973dedcfe3",
+   "gotZh": 1802,
+   "episodeId": "yt_2hJkprFnzhY",
+   "captions_s": 0.6,
+   "first_zh_s": 0.6,
+   "done_s": 0.6,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 1802,
+   "total": 1802,
+   "coverage": 1,
+   "missing": [],
+   "source": "apify:zinin",
+   "native": "blocked",
+   "nativeMs": 2990,
+   "peakInflight": 11,
+   "batches": 84,
+   "rateLimited": 1,
+   "errors": {
+    "err_rate_limit": 1
+   },
+   "apifyRuns": 1,
+   "apifyUsd": 0,
+   "aiUsd": 0.06669,
+   "tokensIn": 84031,
+   "tokensOut": 46070,
+   "requests": 85,
+   "fallbackRequests": 1,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     "superseded"
+    ],
+    [
+     "apify:0",
+     "done",
+     "SUCCEEDED:track"
+    ],
+    [
+     "glossary",
+     "done",
+     null
+    ]
+   ],
+   "fails": {
+    "n": 6,
+    "maxAttempts": 1,
+    "nextAt": 1797454145225
+   },
+   "repairs": [
+    {
+     "flag": "glossary",
+     "done": 1,
+     "n": 32
+    },
+    {
+     "flag": "numbers",
+     "done": 1,
+     "n": 1
+    }
+   ]
+  },
+  {
+   "label": "TED stress (already processed)",
+   "category": "重复导入",
+   "durationMedia": 869,
+   "note": "expect cached",
+   "create_ms": 371,
+   "startOffset": 12.0,
+   "t0": 1797466075.9732745,
+   "seq": 142,
+   "rev": "r3x_7250dfde9a8563d9",
+   "gotZh": 141,
+   "episodeId": "yt_RcGyVTAoXEU",
+   "captions_s": 0.5,
+   "first_zh_s": 0.5,
+   "done_s": 0.5,
+   "finished": true,
+   "captions": "complete",
+   "captionDetail": null,
+   "translation": "complete",
+   "translated": 141,
+   "total": 141,
+   "coverage": 1,
+   "missing": [],
+   "source": "native",
+   "native": "track",
+   "nativeMs": 906,
+   "peakInflight": 1,
+   "batches": 11,
+   "rateLimited": 0,
+   "errors": {},
+   "apifyRuns": 0,
+   "apifyUsd": 0,
+   "aiUsd": 0.00513,
+   "tokensIn": 7063,
+   "tokensOut": 3343,
+   "requests": 12,
+   "fallbackRequests": 0,
+   "asrSec": 0,
+   "jobs": [
+    [
+     "native",
+     "done",
+     null
+    ],
+    [
+     "glossary",
+     "done",
+     null
+    ]
+   ],
+   "fails": {
+    "n": 0,
+    "maxAttempts": null,
+    "nextAt": null
+   },
+   "repairs": [
+    {
+     "flag": "glossary",
+     "done": 1,
+     "n": 3
+    }
+   ]
+  }
+ ]
+}

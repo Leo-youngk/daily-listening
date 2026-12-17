@@ -29,14 +29,17 @@ export function useEpisodeTranslations(params: {
   currentTime: number
   playbackRate: number
   hideZh: boolean
+  /** The background engine translates this episode; the in-app scheduler stays idle. */
+  engineManaged?: boolean
 }): EpisodeTranslationState {
   const { talk, currentTime, playbackRate, hideZh } = params
+  const engineManaged = Boolean(params.engineManaged)
   const episodeId = talk?.slug ?? null
   const sentences = talk?.sentences ?? EMPTY_SENTENCES
   const isCustom = Boolean(talk?.isCustom)
   const needsTranslation = useMemo(
-    () => isCustom && sentences.length > 0 && sentences.some(s => !isValidTranslationText(s.zh)),
-    [isCustom, sentences],
+    () => !engineManaged && isCustom && sentences.length > 0 && sentences.some(s => !isValidTranslationText(s.zh)),
+    [engineManaged, isCustom, sentences],
   )
 
   const [translations, setTranslations] = useState<Map<number, string>>(() =>
@@ -131,6 +134,11 @@ export function useEpisodeTranslations(params: {
     if (!episodeId) return
     return () => translationScheduler.deactivateEpisode(episodeId)
   }, [episodeId])
+
+  // Handing over to the engine: stop any in-app requests for this episode (results are kept).
+  useEffect(() => {
+    if (episodeId && engineManaged) translationScheduler.cancelEpisode(episodeId)
+  }, [episodeId, engineManaged])
 
   // Sync hideZh toggle without re-creating the task
   useEffect(() => {

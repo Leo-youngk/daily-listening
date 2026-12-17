@@ -2,6 +2,7 @@ import { Activity, Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { useHashRoute, parseRoute } from './hooks/useHashRoute'
 import { pruneEpisodes } from './lib/storage'
 import { importLegacyVocab } from './lib/migrate'
+import { catchUpEngineEpisodes } from './lib/engine-client'
 import { useCatalog } from './store/PlayerContext'
 import TabBar from './components/TabBar'
 import MiniPlayer from './components/MiniPlayer'
@@ -46,6 +47,17 @@ export default function App() {
   // 旧版生词本一次性导入 IndexedDB
   useEffect(() => {
     importLegacyVocab().catch(error => console.error('legacy vocab import failed', error))
+  }, [])
+
+  // 云端引擎在应用关闭期间继续工作：启动和回到前台时把已完成的字幕与译文同步到本机
+  useEffect(() => {
+    const sync = () => { if (!document.hidden) void catchUpEngineEpisodes().catch(() => {}) }
+    const timer = setTimeout(sync, 1500)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', sync)
+    }
   }, [])
 
   // 空闲时静默预热阅读模块，切换 Tab / 打开书架零等待

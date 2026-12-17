@@ -9,7 +9,10 @@
     "lint": "oxlint",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "preview": "vite preview --host 0.0.0.0 --port 3000"
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "engine:types": "wrangler types -c engine/wrangler.jsonc engine/worker-runtime.d.ts --include-env=false",
+    "engine:typecheck": "npm run engine:types && tsc -p engine/tsconfig.json",
+    "engine:deploy": "wrangler d1 migrations apply daily-listening-engine --remote -c engine/wrangler.jsonc && wrangler deploy -c engine/wrangler.jsonc"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "^2.0.1",

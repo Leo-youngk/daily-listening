@@ -138,7 +138,7 @@ export interface CustomEpisodeRecord {
   /** RSS 官方字幕链接（podcast:transcript） */
   transcriptUrl?: string
   description?: string
-  sentences: { i: number; start: number; end: number; en: string; zh: string }[]
+  sentences: { i: number; start: number; end: number; en: string; zh: string; cid?: string }[]
   keywords: { term: string; def: string }[]
   transcriptPartial?: boolean
   /** ASR 无法提供真实时间戳时标记为未对齐，避免伪造精确时间轴 */
@@ -149,6 +149,13 @@ export interface CustomEpisodeRecord {
   /** User opted into automatic continuation for this episode. */
   asrEnabled?: boolean
   sourceRevision?: string
+  /** Background engine identity (yt_<id> / pod_<hash>) once registered. */
+  engineId?: string
+  /** Last engine caption revision and translation cursor applied locally. */
+  engineRev?: string
+  engineSeq?: number
+  /** Last known engine progress, shown before the first sync after reopening. */
+  engineProgress?: import('../../shared/engine-protocol').EngineProgress
   addedAt: number
   updatedAt: number
 }

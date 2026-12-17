@@ -72,7 +72,7 @@ function decodeHtmlEntities(input: string): string {
     .trim()
 }
 
-interface RawCue {
+export interface RawCue {
   start: number
   end: number
   text: string
@@ -160,7 +160,7 @@ function readTrack(text: string): RawCue[] {
   return []
 }
 
-async function fetchCaptionTrack(baseUrl: string, signal: AbortSignal, tlang?: string): Promise<RawCue[]> {
+export async function fetchCaptionTrack(baseUrl: string, signal: AbortSignal, tlang?: string): Promise<RawCue[]> {
   try {
     const u = new URL(baseUrl)
     if (u.protocol !== 'https:' || u.username || u.password || u.port ||
@@ -187,7 +187,7 @@ async function fetchCaptionTrack(baseUrl: string, signal: AbortSignal, tlang?: s
   return []
 }
 
-interface CaptionTrack {
+export interface CaptionTrack {
   languageCode?: string
   kind?: string
   baseUrl?: string
@@ -218,17 +218,17 @@ export interface PlayerResponseShape {
   }
 }
 
-function captionTracks(player: PlayerResponseShape | null): CaptionTrack[] {
+export function captionTracks(player: PlayerResponseShape | null): CaptionTrack[] {
   return player?.captions?.playerCaptionsTracklistRenderer?.captionTracks
     ?? player?.playerCaptionsTracklistRenderer?.captionTracks ?? []
 }
 
-function englishTracks(player: PlayerResponseShape | null): CaptionTrack[] {
+export function englishTracks(player: PlayerResponseShape | null): CaptionTrack[] {
   return captionTracks(player).filter(t => t.baseUrl && /^en(?:[-_]|$)/i.test(t.languageCode ?? ''))
     .sort((a, b) => Number(a.kind === 'asr') - Number(b.kind === 'asr'))
 }
 
-async function fetchInnerTubePlayer(videoId: string, signal: AbortSignal): Promise<PlayerResponseShape | null> {
+export async function fetchInnerTubePlayer(videoId: string, signal: AbortSignal): Promise<PlayerResponseShape | null> {
   // One anonymous metadata request. Do not rotate clients on an upstream refusal.
   const response = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
     method: 'POST',
@@ -243,7 +243,7 @@ async function fetchInnerTubePlayer(videoId: string, signal: AbortSignal): Promi
   return null
 }
 
-async function fetchWatchPageCaptions(videoId: string, signal: AbortSignal): Promise<PlayerResponseShape | null> {
+export async function fetchWatchPageCaptions(videoId: string, signal: AbortSignal): Promise<PlayerResponseShape | null> {
   try {
     const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`, {
       headers: {

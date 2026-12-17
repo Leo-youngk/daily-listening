@@ -67,11 +67,12 @@ async function proxyAudio(context: CfPagesContext, isHead: boolean): Promise<Res
     const ifRange = request.headers.get('if-range')
     if (ifRange) headers.set('If-Range', ifRange)
 
+    // Podcast analytics chains (podtrac → pdst → … → CDN) can take 6+ redirects; each hop is still checked.
     const upstream = await fetchPublicHttpUrl(rawUrl, {
       method: isHead ? 'HEAD' : 'GET',
       headers,
       signal: request.signal,
-    }, context.env)
+    }, context.env, 10)
 
     const upstreamType = upstream.headers.get('content-type')
     if (upstream.ok && !isAllowedProxiedAudioMime(upstreamType)) {

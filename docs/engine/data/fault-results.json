@@ -1,0 +1,133 @@
+[
+ {
+  "test": "webhook_forged_rejected_and_duplicates_ignored",
+  "passed": true,
+  "detail": {
+   "forged": 403,
+   "dup1": {
+    "ok": true,
+    "duplicate": true
+   },
+   "dup2": {
+    "ok": true,
+    "duplicate": true
+   },
+   "apifyRuns": 1
+  }
+ },
+ {
+  "test": "apify_run_id_lost_recovered_without_second_run",
+  "passed": true,
+  "detail": {
+   "cues": 162,
+   "runsWithNonce": 1,
+   "metrics": {
+    "faultLostRunId": 1,
+    "recoveredByNonce": 1,
+    "nativeOutcome": "blocked"
+   }
+  }
+ },
+ {
+  "test": "translation_after_recovered_run",
+  "passed": true,
+  "detail": {
+   "seconds": 25.2,
+   "progress": {
+    "captions": "complete",
+    "captionDetail": null,
+    "translation": "complete",
+    "translated": 162,
+    "total": 162,
+    "episodeRatio": 1
+   }
+  }
+ },
+ {
+  "test": "crash_and_lost_lanes_mid_translation_resume",
+  "passed": true,
+  "detail": {
+   "translatedBeforeCrash": 5,
+   "secondsToComplete": 16.9,
+   "progress": {
+    "captions": "complete",
+    "captionDetail": null,
+    "translation": "complete",
+    "translated": 94,
+    "total": 94,
+    "episodeRatio": 1
+   }
+  }
+ },
+ {
+  "test": "reimport_is_instant_and_free",
+  "passed": true,
+  "detail": {
+   "ms": 324,
+   "cues": 2419,
+   "translations": 2419,
+   "costsUnchanged": true
+  }
+ },
+ {
+  "test": "source_revision_change_retranslates_only_changed_line_during_provider_outage",
+  "passed": true,
+  "detail": {
+   "edit": {
+    "edited": "c561f5c846da7c11b",
+    "old": "cdf020d2d37c4d5fb"
+   },
+   "secondsToComplete": 125.1,
+   "errors": {
+    "err_rate_limit": 1,
+    "err_upstream": 5
+   },
+   "fallbackRequests": 1,
+   "lingRequests": 16,
+   "note": "recorded from console output; the run aborted afterwards in the next test before writing the file"
+  }
+ },
+ {
+  "test": "budget_exhaustion_pauses_then_resumes",
+  "passed": true,
+  "detail": {
+   "whilePaused": {
+    "captions": "complete",
+    "captionDetail": null,
+    "translation": "paused",
+    "translated": 89,
+    "total": 90,
+    "episodeRatio": 0.9888888888888889
+   },
+   "afterLift": {
+    "captions": "complete",
+    "captionDetail": null,
+    "translation": "complete",
+    "translated": 90,
+    "total": 90,
+    "episodeRatio": 1
+   },
+   "secondsToResume": 70.8
+  }
+ },
+ {
+  "test": "delete_cancels_and_reimport_resumes",
+  "passed": true,
+  "detail": {
+   "interest": {
+    "ok": true,
+    "devices": 0
+   },
+   "requestsWhileDeleted": 0,
+   "reimportSeconds": 37.5,
+   "progress": {
+    "captions": "complete",
+    "captionDetail": null,
+    "translation": "complete",
+    "translated": 61,
+    "total": 61,
+    "episodeRatio": 1
+   }
+  }
+ }
+]
