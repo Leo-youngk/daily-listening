@@ -73,6 +73,7 @@ interface PlayerState {
     duration?: number
     ended?: boolean
     autoplayBlocked?: boolean
+    visibilityBlocked?: boolean
     error?: string | null
   }) => void
 }
@@ -221,6 +222,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (!activeYoutubeBridge()) setNotice('正在连接 YouTube 播放器，就绪后尝试播放')
     consumeYoutubePlay()
   }, [activeYoutubeBridge, consumeYoutubePlay])
+
+  // A not-yet-mounted YouTube player must not carry a pending play request
+  // through backgrounding. Returning to the page needs a new user action.
+  useEffect(() => {
+    const cancelPending = () => {
+      if (document.visibilityState === 'hidden' && youtubeModeRef.current) {
+        ytPendingPlayRef.current = null
+        setNotice(null)
+      }
+    }
+    document.addEventListener('visibilitychange', cancelPending)
+    return () => document.removeEventListener('visibilitychange', cancelPending)
+  }, [])
 
   const reloadManifest = useCallback(() => setManifestReload(value => value + 1), [])
 
@@ -607,13 +621,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     duration?: number
     ended?: boolean
     autoplayBlocked?: boolean
+    visibilityBlocked?: boolean
     error?: string | null
   }) => {
     if (!youtubeModeRef.current) return
     if (!state.videoId || state.videoId !== ytVideoIdRef.current) return
-    if (state.error || state.autoplayBlocked) {
+    if (state.error || state.autoplayBlocked || state.visibilityBlocked) {
       ytPendingPlayRef.current = null
-      setNotice(state.autoplayBlocked ? '浏览器阻止了自动播放，请直接点按视频中的播放按钮' : null)
+      setNotice(state.autoplayBlocked ? '浏览器阻止了自动播放，请直接点按视频中的播放按钮' : state.visibilityBlocked ? '请返回视频并点按播放' : null)
     }
     if (state.playing) setNotice(null)
     if (typeof state.time === 'number' && Number.isFinite(state.time) && state.time >= 0) {

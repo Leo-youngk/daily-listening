@@ -38,6 +38,7 @@ import { transcribePodcastEpisode } from '../lib/ai'
 import type { TranscribePodcastResponse } from '../lib/ai'
 import { enablePodcastAsr, findPublishedEpisodeTranscript, getCustomEpisode, refreshYoutubeEpisodeCaptions, saveCustomEpisodeTranscript } from '../lib/podcasts'
 import YouTubeEmbed from '../components/YouTubeEmbed'
+import PodcastImportSheet from '../components/PodcastImportSheet'
 import { resolveSentenceZh, useEpisodeTranslations } from '../hooks/useEpisodeTranslations'
 import { useEngineEpisode } from '../hooks/useEngineEpisode'
 import { engineStatusText } from '../lib/engine-client'
@@ -412,6 +413,7 @@ export default function Player({ slug }: { slug: string }) {
     }
   }, [slug])
   const [showSettings, setShowSettings] = useState(false)
+  const [publisherHint, setPublisherHint] = useState<{ title: string; author: string } | null>(null)
   const [showWords, setShowWords] = useState(false)
   const [scrubbing, setScrubbing] = useState(false)
   const [following, setFollowing] = useState(true)
@@ -1022,16 +1024,18 @@ export default function Player({ slug }: { slug: string }) {
       {/* YouTube 同步播放器：切换「播放 / 文稿」时不卸载，持续同步音频与双语字幕 */}
       {displayTalk?.youtubeId && (
         <div className="yt-player-wrap">
-          <div className="player-now-art yt-player-frame">
-            <YouTubeEmbed
+          <YouTubeEmbed
               videoId={displayTalk.youtubeId}
               initialRate={settings.rate}
               retryToken={p.youtubeRetry}
               onRetry={p.retry}
+              onFindPublisherAudio={() => {
+                p.pause()
+                setPublisherHint({ title: displayTalk.title, author: displayTalk.speaker ?? '' })
+              }}
               onRegister={p.registerYoutubeBridge}
               onStateChange={p.onYoutubeState}
-            />
-          </div>
+          />
         </div>
       )}
 
@@ -1121,6 +1125,12 @@ export default function Player({ slug }: { slug: string }) {
         {scrubber}
         {transport}
       </div>}
+
+      {publisherHint && <PodcastImportSheet
+        open
+        onClose={() => setPublisherHint(null)}
+        initialPublisherCandidate={publisherHint}
+      />}
 
       {/* 播放设置 */}
       <Sheet open={showSettings} onOpenChange={o => setShowSettings(o)}>
