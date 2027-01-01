@@ -94,6 +94,8 @@ export default function PodcastImportSheet({
   const [searching, setSearching] = useState(false)
   const [results, setResults] = useState<PodcastSearchResult[]>([])
   const [searchError, setSearchError] = useState<string | null>(null)
+  // A YouTube result is a search hint, not proof of a publisher or identical edit.
+  const [publisherCandidate, setPublisherCandidate] = useState<Pick<YoutubeSearchResult, 'title' | 'author'> | null>(null)
 
   const [ytUrl, setYtUrl] = useState('')
   const [loadingYt, setLoadingYt] = useState(false)
@@ -146,6 +148,7 @@ export default function PodcastImportSheet({
       setYtImportId(null)
       setImportingYt(false)
       setImportingId(null)
+      setPublisherCandidate(null)
     }
     return () => {
       isOpenRef.current = false
@@ -167,6 +170,7 @@ export default function PodcastImportSheet({
     setYtError(null)
     setImportNote('')
     setActiveFeed(null)
+    setPublisherCandidate(null)
   }
 
   const changeQuery = (value: string) => {
@@ -190,10 +194,10 @@ export default function PodcastImportSheet({
     setYtError(null)
   }
 
-  const runSearch = async (term: string) => {
+  const runSearch = async (term: string, literal = false) => {
     const clean = term.trim()
     if (!clean) return
-    if (/^https?:\/\//i.test(clean)) { setQuery(clean); await openShowFeed(clean); return }
+    if (!literal && /^https?:\/\//i.test(clean)) { setQuery(clean); await openShowFeed(clean); return }
     searchRequest.current?.abort()
     feedRequest.current?.abort()
     const controller = new AbortController()
@@ -217,6 +221,18 @@ export default function PodcastImportSheet({
     } finally {
       if (searchRequest.current === controller) setSearching(false)
     }
+  }
+
+  const findPublisherAudio = (candidate: Pick<YoutubeSearchResult, 'title' | 'author'>) => {
+    // The directory searches shows, not exact episodes; using channel name is a starting point.
+    // Treat untrusted titles/channel names as literal directory queries, never feed URLs.
+    changeMode('search')
+    setPublisherCandidate({ title: candidate.title, author: candidate.author })
+    const term = (candidate.author.trim() || candidate.title.trim()).slice(0, 100)
+    setQuery(term)
+    setResults([])
+    setSearchError(null)
+    if (term) void runSearch(term, true)
   }
 
   const runYoutubeFetch = async (raw: string) => {
@@ -437,6 +453,15 @@ export default function PodcastImportSheet({
             onChange={changeMode}
           />}
 
+          {mode === 'search' && publisherCandidate && (
+            <div className="pod-import-note">
+              <p className="text-sm font-medium break-words">查找发布方播客：{publisherCandidate.title}</p>
+              {publisherCandidate.author && <p className="text-xs text-[var(--color-sub)] break-words">原视频频道：{publisherCandidate.author}</p>}
+              <p className="text-xs text-[var(--color-sub)] mt-1">目录结果仅供查找，尚未确认是同一节目或同一音轨。请核对发布方和单集后再导入。音频独立保存字幕及播放进度；找不到时可以粘贴发布方提供的 RSS 或音频链接。</p>
+              <button type="button" className="row-button" onClick={() => changeMode('youtube')}>返回原视频结果</button>
+            </div>
+          )}
+
           {/* 1. 站内搜索播客 */}
           {mode === 'search' && !activeFeed && (
             <div className="pod-section">
@@ -569,14 +594,17 @@ export default function PodcastImportSheet({
               )}
 
               {!loadingYt && ytResults.length > 0 && <div className="mt-4 flex flex-col gap-3">
-                {ytResults.map(video => <button key={video.videoId} type="button" className="quiet-result flex gap-3 items-center" disabled={ytImportId !== null} onClick={() => void importYoutubeSearchResult(video)} aria-label={`导入 ${video.title}`}>
-                  <img src={video.cover} alt="" className="w-24 aspect-video object-cover rounded-xl" loading="lazy" referrerPolicy="no-referrer" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold line-clamp-2">{video.title}</p>
-                    <p className="text-xs text-[var(--color-sub)] mt-1">{video.author} · {fmtDuration(video.duration)}{importedIds.has(video.videoId) ? ' · 已导入' : ''}</p>
-                  </div>
-                  {ytImportId === video.videoId && <Loader2Icon className="spin" aria-hidden />}
-                </button>)}
+                {ytResults.map(video => <div key={video.videoId}>
+                  <button type="button" className="quiet-result flex gap-3 items-center w-full" disabled={ytImportId !== null} onClick={() => void importYoutubeSearchResult(video)} aria-label={`导入 ${video.title}`}>
+                    <img src={video.cover} alt="" className="w-24 aspect-video object-cover rounded-xl" loading="lazy" referrerPolicy="no-referrer" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold line-clamp-2">{video.title}</p>
+                      <p className="text-xs text-[var(--color-sub)] mt-1">{video.author} · {fmtDuration(video.duration)}{importedIds.has(video.videoId) ? ' · 已导入' : ''}</p>
+                    </div>
+                    {ytImportId === video.videoId && <Loader2Icon className="spin" aria-hidden />}
+                  </button>
+                  <button type="button" className="row-button" disabled={ytImportId !== null} onClick={() => findPublisherAudio(video)} aria-label={`查找播客音频 ${video.title}`}>查找发布方播客音频</button>
+                </div>)}
               </div>}
 
               {ytPreview && !loadingYt && (
@@ -605,6 +633,7 @@ export default function PodcastImportSheet({
                     <PlayIcon className="w-4 h-4" />
                     <span>{importingYt ? '正在导入…' : playOnImport ? '导入并开始精听' : '导入到列表'}</span>
                   </button>
+                  <button type="button" className="row-button" disabled={importingYt} onClick={() => findPublisherAudio(ytPreview)}>查找发布方播客音频</button>
                 </div>
               )}
 
