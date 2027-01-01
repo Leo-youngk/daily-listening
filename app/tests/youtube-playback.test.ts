@@ -143,3 +143,19 @@ it('YouTube official error codes retain their distinct causes', () => {
   expect(youtubeErrorMessage(153)).toContain('来源')
   expect(youtubeErrorMessage(5)).toContain('HTML5')
 })
+
+it('does not carry an unconsumed play intent through backgrounding', async () => {
+  await select()
+  const b = bridge()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  try {
+    visibility.mockReturnValue('hidden')
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    visibility.mockReturnValue('visible')
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')))
+    await register(b)
+    expect(b.play).not.toHaveBeenCalled()
+    await act(async () => p.toggle())
+    expect(b.play).toHaveBeenCalledOnce()
+  } finally { visibility.mockRestore() }
+})
