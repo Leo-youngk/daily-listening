@@ -895,7 +895,10 @@ export default function Player({ slug }: { slug: string }) {
   const outsideCaptionCoverage = !!(talk?.transcriptPartial && !talk.timestampsUnaligned && sentences.length && position.currentIdx < 0)
   const nowSentence = outsideCaptionCoverage ? undefined : sentences[nowIdx]
   const nowSentenceZh = nowSentence ? resolveSentenceZh(nowSentence, streamedTranslations) : ''
-  const close = () => goBack('/programs')
+  const close = () => {
+    if (displayTalk?.youtubeId && !p.youtubeBridgeReady) p.pause()
+    goBack('/programs')
+  }
   const finished = !!talk && position.finished
   const buffering = p.buffering && !p.loading
 
@@ -994,7 +997,7 @@ export default function Player({ slug }: { slug: string }) {
   const pageStyle = (tint ? { '--tint': tint } : undefined) as CSSProperties | undefined
 
   return (
-    <div className={cn('player-page', view === 'play' ? 'is-play' : 'is-text')} style={pageStyle}>
+    <div className={cn('player-page', view === 'play' ? 'is-play' : 'is-text', displayTalk?.youtubeId && 'has-youtube')} style={pageStyle}>
       <header className="player-top safe-top">
         <button className="player-icon" onClick={close} aria-label="收起">
           <ChevronDownIcon />
@@ -1018,21 +1021,17 @@ export default function Player({ slug }: { slug: string }) {
 
       {/* YouTube 同步播放器：切换「播放 / 文稿」时不卸载，持续同步音频与双语字幕 */}
       {displayTalk?.youtubeId && (
-        <div className={view === 'play' ? 'px-4 pt-3' : 'yt-mini-bar'}>
-          <div className={view === 'play' ? 'player-now-art' : 'yt-mini-frame'}>
+        <div className="yt-player-wrap">
+          <div className="player-now-art yt-player-frame">
             <YouTubeEmbed
               videoId={displayTalk.youtubeId}
               initialRate={settings.rate}
+              retryToken={p.youtubeRetry}
+              onRetry={p.retry}
               onRegister={p.registerYoutubeBridge}
               onStateChange={p.onYoutubeState}
             />
           </div>
-          {view === 'text' && (
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-[var(--color-ink)] truncate">{displayTalk.title}</p>
-              <p className="text-[11px] text-[var(--color-sub)] truncate mt-0.5">{showName(displayTalk)}</p>
-            </div>
-          )}
         </div>
       )}
 

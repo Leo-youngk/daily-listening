@@ -13,6 +13,7 @@ declare global {
             onReady?: (e: { target: YTPlayerInstance }) => void
             onStateChange?: (e: { data: number; target: YTPlayerInstance }) => void
             onError?: (e: { data: number }) => void
+            onAutoplayBlocked?: () => void
           }
         },
       ) => YTPlayerInstance
@@ -36,6 +37,19 @@ interface YTPlayerInstance {
   getDuration: () => number
   loadVideoById: (videoId: string, startSeconds?: number) => void
   destroy: () => void
+  getIframe?: () => HTMLIFrameElement
+}
+
+export function youtubeErrorMessage(code: number): string {
+  switch (code) {
+    case 2: return 'YouTube 视频地址或播放参数无效（2）'
+    case 5: return 'YouTube 播放器发生 HTML5 播放错误（5），请重试'
+    case 100: return '该视频已删除、设为私密或无法找到（100）'
+    case 101:
+    case 150: return '视频作者不允许站内嵌入播放（101/150），可在 YouTube 打开'
+    case 153: return 'YouTube 未识别当前播放页面的来源（153），可在 YouTube 打开'
+    default: return 'YouTube 播放器发生错误（' + code + '），请重试或在 YouTube 打开'
+  }
 }
 
 const YT_API_SCRIPT_SRC = 'https://www.youtube.com/iframe_api'
@@ -115,12 +129,16 @@ export function loadYoutubeIframeApi(timeoutMs = YT_SCRIPT_TIMEOUT_MS): Promise<
 export default function YouTubeEmbed({
   videoId,
   initialRate,
+  retryToken,
+  onRetry,
   onRegister,
   onStateChange,
 }: {
   videoId: string
   initialRate: number
-  onRegister: (bridge: YoutubeBridge | null) => void
+  retryToken?: number
+  onRetry?: () => void
+  onRegister: (bridge: YoutubeBridge | null, videoId?: string) => void
   onStateChange: (state: {
     videoId?: string
     playing?: boolean
@@ -128,6 +146,7 @@ export default function YouTubeEmbed({
     time?: number
     duration?: number
     ended?: boolean
+    autoplayBlocked?: boolean
     error?: string | null
   }) => void
 }) {
@@ -161,6 +180,7 @@ export default function YouTubeEmbed({
         readyTimer = window.setTimeout(() => {
           if (disposed || ready) return
           const msg = 'YouTube 播放器初始化超时，请点击重试'
+          registerRef.current(null, videoId)
           setEmbedError(msg)
           stateRef.current({ videoId, playing: false, buffering: false, error: msg })
         }, YT_READY_TIMEOUT_MS)
@@ -172,6 +192,7 @@ export default function YouTubeEmbed({
             rel: 0,
             modestbranding: 1,
             enablejsapi: 1,
+            origin: window.location.origin,
             iv_load_policy: 3,
             cc_load_policy: 0,
           },
@@ -201,7 +222,6 @@ export default function YouTubeEmbed({
                   try { return Number(target.getDuration?.()) || 0 } catch { return 0 }
                 },
               }
-              registerRef.current(bridge)
               stateRef.current({
                 videoId,
                 playing: false,
@@ -210,6 +230,7 @@ export default function YouTubeEmbed({
                 duration: bridge.getDuration(),
                 error: null,
               })
+              registerRef.current(bridge, videoId)
             },
             onStateChange: event => {
               if (disposed) return
@@ -228,19 +249,23 @@ export default function YouTubeEmbed({
                 stateRef.current({ videoId, playing: false, buffering: false, time, duration })
               }
             },
+            onAutoplayBlocked: () => {
+              if (disposed) return
+              stateRef.current({ videoId, playing: false, buffering: false, autoplayBlocked: true, error: null })
+            },
             onError: event => {
               if (disposed) return
-              ready = true
+              ready = false
               if (readyTimer !== null) { window.clearTimeout(readyTimer); readyTimer = null }
-              const msg = event.data === 101 || event.data === 150
-                ? '该 YouTube 视频作者禁止嵌入播放，请换一个公开视频或直接导入播客'
-                : 'YouTube 视频加载失败，请检查网络连接'
+              registerRef.current(null, videoId)
+              const msg = youtubeErrorMessage(event.data)
               setEmbedError(msg)
               stateRef.current({ videoId, playing: false, buffering: false, error: msg })
             },
           },
         })
         playerRef.current = instance
+        try { instance.getIframe?.().setAttribute('title', 'YouTube 视频播放器') } catch { /* optional API */ }
 
         pollTimer = window.setInterval(() => {
           const p = playerRef.current
@@ -269,7 +294,7 @@ export default function YouTubeEmbed({
       disposed = true
       if (pollTimer !== null) window.clearInterval(pollTimer)
       if (readyTimer !== null) window.clearTimeout(readyTimer)
-      registerRef.current(null)
+      registerRef.current(null, videoId)
       try {
         playerRef.current?.destroy()
       } catch {
@@ -277,7 +302,7 @@ export default function YouTubeEmbed({
       }
       playerRef.current = null
     }
-  }, [id, videoId, attempt])
+  }, [id, videoId, attempt, retryToken])
 
   return (
     <div className="yt-embed-host">
@@ -290,11 +315,13 @@ export default function YouTubeEmbed({
             className="pill-button is-small is-soft"
             onClick={() => {
               resetYoutubeIframeApiLoader()
-              setAttempt(n => n + 1)
+              if (onRetry) onRetry()
+              else setAttempt(n => n + 1)
             }}
           >
             重新加载播放器
           </button>
+          <a href={"https://www.youtube.com/watch?v=" + encodeURIComponent(videoId)} target="_blank" rel="noreferrer">在 YouTube 打开</a>
         </div>
       )}
     </div>
