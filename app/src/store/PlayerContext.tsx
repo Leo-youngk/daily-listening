@@ -63,7 +63,8 @@ interface PlayerState {
   refreshTalk: (target?: string) => Promise<void>
   /** YouTube 内嵌视频桥接注册（供 Player.tsx 挂载 YouTubeEmbed 时调用） */
   youtubeBridgeReady: boolean
-  registerYoutubeBridge: (bridge: YoutubeBridge | null) => void
+  youtubeRetry: number
+  registerYoutubeBridge: (bridge: YoutubeBridge | null, videoId?: string) => void
   onYoutubeState: (state: {
     videoId?: string
     playing?: boolean
@@ -71,6 +72,7 @@ interface PlayerState {
     time?: number
     duration?: number
     ended?: boolean
+    autoplayBlocked?: boolean
     error?: string | null
   }) => void
 }
@@ -189,10 +191,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const listenPendingRef = useRef(0)
   const youtubeModeRef = useRef(false)
   const ytBridgeRef = useRef<YoutubeBridge | null>(null)
+  const ytVideoIdRef = useRef<string | null>(null)
+  const ytPendingPlayRef = useRef<string | null>(null)
   const ytPlayingRef = useRef(false)
   const ytLastTimeRef = useRef(0)
   const ytLastDurationRef = useRef(0)
   const [youtubeBridgeReady, setYoutubeBridgeReady] = useState(false)
+  const [youtubeRetry, setYoutubeRetry] = useState(0)
+
+  // An iframe can become ready before the route commits the selected episode.
+  // Store the candidate, but never send commands to another video's bridge.
+  const activeYoutubeBridge = useCallback(() => {
+    const bridge = ytBridgeRef.current
+    return bridge && bridge.videoId === ytVideoIdRef.current ? bridge : null
+  }, [])
+
+  const consumeYoutubePlay = useCallback(() => {
+    const bridge = activeYoutubeBridge()
+    if (!bridge || ytPendingPlayRef.current !== bridge.videoId) return
+    ytPendingPlayRef.current = null // consume once, never retry automatically
+    setNotice(null)
+    bridge.play()
+  }, [activeYoutubeBridge])
+
+  const requestYoutubePlay = useCallback(() => {
+    const videoId = ytVideoIdRef.current
+    if (!videoId) return
+    ytPendingPlayRef.current = videoId
+    if (!activeYoutubeBridge()) setNotice('正在连接 YouTube 播放器，就绪后尝试播放')
+    consumeYoutubePlay()
+  }, [activeYoutubeBridge, consumeYoutubePlay])
 
   const reloadManifest = useCallback(() => setManifestReload(value => value + 1), [])
 
@@ -284,25 +312,27 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const getCurrentPlaybackTime = useCallback(() => {
     if (youtubeModeRef.current) {
-      if (ytBridgeRef.current) {
-        const t = ytBridgeRef.current.getTime()
+      const bridge = activeYoutubeBridge()
+      if (bridge) {
+        const t = bridge.getTime()
         if (Number.isFinite(t) && t >= 0) ytLastTimeRef.current = t
       }
       return ytLastTimeRef.current
     }
     return Number.isFinite(audio.currentTime) ? audio.currentTime : 0
-  }, [audio])
+  }, [activeYoutubeBridge, audio])
 
   const getCurrentPlaybackDuration = useCallback(() => {
     if (youtubeModeRef.current) {
-      if (ytBridgeRef.current) {
-        const d = ytBridgeRef.current.getDuration()
+      const bridge = activeYoutubeBridge()
+      if (bridge) {
+        const d = bridge.getDuration()
         if (Number.isFinite(d) && d > 0) ytLastDurationRef.current = d
       }
       return ytLastDurationRef.current || talkRef.current?.duration || 0
     }
     return Number.isFinite(audio.duration) ? audio.duration : (talkRef.current?.duration || 0)
-  }, [audio])
+  }, [activeYoutubeBridge, audio])
 
   const getSubtitleTime = useCallback(
     () => getCurrentPlaybackTime() - offsetRef.current,
@@ -415,9 +445,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
     // 先结算并暂停上一篇，避免 pause 事件或异步桥接事件把旧进度串写到新 slug。
     flushListenProgress()
-    if (youtubeModeRef.current && ytBridgeRef.current) {
-      ytBridgeRef.current.pause()
-    }
+    if (youtubeModeRef.current) activeYoutubeBridge()?.pause()
     audio.pause()
     listenPositionRef.current = null
     listenPendingRef.current = 0
@@ -439,6 +467,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
     const isYoutube = source.startsWith('youtube://')
     youtubeModeRef.current = isYoutube
+    ytVideoIdRef.current = isYoutube ? source.slice('youtube://'.length) : null
+    ytPendingPlayRef.current = null
+    setYoutubeBridgeReady(Boolean(activeYoutubeBridge()))
     ytPlayingRef.current = false
     setPlaying(false)
     setBuffering(false)
@@ -446,6 +477,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (isYoutube) {
       audio.removeAttribute('src')
       audio.load()
+      const bridge = activeYoutubeBridge()
+      if (bridge) {
+        bridge.setRate(rate)
+        if (startAt > 0) {
+          bridge.seekTo(startAt)
+          pendingSeekRef.current = null
+        }
+      }
+      if (autoplay) requestYoutubePlay()
     } else {
       audio.playbackRate = rate
       // 保持原生 URL，由 SW 直接读取本地片段；不把整集装进界面内存。
@@ -517,7 +557,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       .finally(() => {
         if (requestRef.current?.id === request.id) setLoading(false)
       })
-  }, [audio, flushListenProgress, manifestBySlug, quality, rate, startPlayback, updateClock, updateCachePolicy])
+  }, [activeYoutubeBridge, audio, flushListenProgress, manifestBySlug, quality, rate, requestYoutubePlay, startPlayback, updateClock, updateCachePolicy])
 
   const refreshTalk = useCallback(async (target?: string) => {
     const activeSlug = target || slugRef.current
@@ -532,33 +572,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [manifestBySlug, updateClock])
 
-  const registerYoutubeBridge = useCallback((bridge: YoutubeBridge | null) => {
+  const registerYoutubeBridge = useCallback((bridge: YoutubeBridge | null, mountedVideoId?: string) => {
     if (!bridge) {
-      if (youtubeModeRef.current && ytBridgeRef.current) {
-        // Save last YouTube position before the Player overlay unmounts the iframe.
-        flushListenProgress()
-      }
+      // Late cleanup from the previous route may not unregister a new bridge.
+      if (mountedVideoId && ytBridgeRef.current?.videoId !== mountedVideoId) return
+      const wasActive = Boolean(activeYoutubeBridge())
+      if (wasActive) flushListenProgress()
       ytBridgeRef.current = null
-      ytPlayingRef.current = false
-      setYoutubeBridgeReady(false)
-      if (youtubeModeRef.current) {
+      if (wasActive) {
+        ytPlayingRef.current = false
+        setYoutubeBridgeReady(false)
         setPlaying(false)
         setBuffering(false)
       }
       return
     }
+    if (activeYoutubeBridge() && bridge.videoId !== ytVideoIdRef.current) return
     ytBridgeRef.current = bridge
+    if (!youtubeModeRef.current || bridge.videoId !== ytVideoIdRef.current) return
     setYoutubeBridgeReady(true)
-    if (youtubeModeRef.current) {
-      bridge.setRate(rate)
-      const resumeTime = pendingSeekRef.current ?? (ytLastTimeRef.current > 0 ? ytLastTimeRef.current : null)
-      if (resumeTime !== null && resumeTime > 0) {
-        bridge.seekTo(resumeTime)
-        pendingSeekRef.current = null
-      }
-      updateClock()
-    }
-  }, [flushListenProgress, rate, updateClock])
+    bridge.setRate(rate)
+    const resumeTime = pendingSeekRef.current ?? (ytLastTimeRef.current > 0 ? ytLastTimeRef.current : null)
+    if (resumeTime !== null && resumeTime > 0) bridge.seekTo(resumeTime)
+    pendingSeekRef.current = null
+    updateClock()
+    consumeYoutubePlay()
+  }, [activeYoutubeBridge, consumeYoutubePlay, flushListenProgress, rate, updateClock])
 
   const onYoutubeState = useCallback((state: {
     videoId?: string
@@ -567,11 +606,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     time?: number
     duration?: number
     ended?: boolean
+    autoplayBlocked?: boolean
     error?: string | null
   }) => {
     if (!youtubeModeRef.current) return
-    const activeVideoId = talkRef.current?.youtubeId
-    if (state.videoId && activeVideoId && state.videoId !== activeVideoId) return
+    if (!state.videoId || state.videoId !== ytVideoIdRef.current) return
+    if (state.error || state.autoplayBlocked) {
+      ytPendingPlayRef.current = null
+      setNotice(state.autoplayBlocked ? '浏览器阻止了自动播放，请直接点按视频中的播放按钮' : null)
+    }
+    if (state.playing) setNotice(null)
     if (typeof state.time === 'number' && Number.isFinite(state.time) && state.time >= 0) {
       ytLastTimeRef.current = state.time
     }
@@ -712,7 +756,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (loopRef.current === 999 || loopLeftRef.current > 0) {
           if (loopRef.current !== 999) loopLeftRef.current -= 1
           const targetTime = loopSentence.start + offsetRef.current
-          if (youtubeModeRef.current && ytBridgeRef.current) ytBridgeRef.current.seekTo(targetTime)
+          if (youtubeModeRef.current) activeYoutubeBridge()?.seekTo(targetTime)
           else audio.currentTime = targetTime
         } else {
           loopRef.current = 0
@@ -728,7 +772,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [audio, getSubtitleTime, playing, updateClock])
+  }, [activeYoutubeBridge, audio, getSubtitleTime, playing, updateClock])
 
   useEffect(() => {
     if (!playing) return
@@ -748,22 +792,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const toggle = useCallback(() => {
     if (youtubeModeRef.current) {
-      if (!ytBridgeRef.current) return
-      if (ytPlayingRef.current) ytBridgeRef.current.pause()
-      else ytBridgeRef.current.play()
+      if (ytPlayingRef.current) activeYoutubeBridge()?.pause()
+      else requestYoutubePlay()
       return
     }
     if (audio.paused) startPlayback()
     else audio.pause()
-  }, [audio, startPlayback])
+  }, [activeYoutubeBridge, audio, requestYoutubePlay, startPlayback])
 
   const pause = useCallback(() => {
     if (youtubeModeRef.current) {
-      ytBridgeRef.current?.pause()
+      ytPendingPlayRef.current = null
+      setNotice(null)
+      activeYoutubeBridge()?.pause()
       return
     }
     audio.pause()
-  }, [audio])
+  }, [activeYoutubeBridge, audio])
 
   const seek = useCallback((time: number) => {
     const requestedTime = Number.isFinite(time) ? time : 0
@@ -777,7 +822,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     if (youtubeModeRef.current) {
       ytLastTimeRef.current = safeTime
-      if (ytBridgeRef.current) ytBridgeRef.current.seekTo(safeTime)
+      const bridge = activeYoutubeBridge()
+      if (bridge) bridge.seekTo(safeTime)
       else pendingSeekRef.current = safeTime
     } else if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) {
       pendingSeekRef.current = safeTime
@@ -786,7 +832,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     setAudioCachePlayback(slugRef.current, false, true)
     setClock(previous => ({ ...previous, time: safeTime, currentIdx: targetSentence }))
-  }, [audio, getCurrentPlaybackDuration, sentenceAt])
+  }, [activeYoutubeBridge, audio, getCurrentPlaybackDuration, sentenceAt])
 
   const skip = useCallback((delta: number) => {
     seek(getCurrentPlaybackTime() + delta)
@@ -800,14 +846,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (target === slugRef.current && talkRef.current && (youtubeModeRef.current || !audio.error)) {
       if (at !== undefined && Number.isFinite(at)) seek(at)
       if (youtubeModeRef.current) {
-        if (ytBridgeRef.current && !ytPlayingRef.current) ytBridgeRef.current.play()
+        if (!ytPlayingRef.current) requestYoutubePlay()
         return
       }
       if (audio.paused) startPlayback()
       return
     }
     loadTalk(target, at)
-  }, [audio, loadTalk, seek, startPlayback])
+  }, [audio, loadTalk, requestYoutubePlay, seek, startPlayback])
 
   // 重开 App 时把上次没听完的那集挂回来（暂停在原进度，不自动播），迷你播放条随之恢复
   useEffect(() => {
@@ -828,9 +874,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const setRate = useCallback((nextRate: number) => {
     audio.playbackRate = nextRate
-    if (youtubeModeRef.current && ytBridgeRef.current) ytBridgeRef.current.setRate(nextRate)
+    if (youtubeModeRef.current) activeYoutubeBridge()?.setRate(nextRate)
     setRateState(nextRate)
-  }, [audio])
+  }, [activeYoutubeBridge, audio])
 
   const setSubtitleOffset = useCallback((seconds: number) => {
     offsetRef.current = seconds
@@ -854,14 +900,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const targetTime = sentence.start + offsetRef.current
       if (youtubeModeRef.current) {
         ytLastTimeRef.current = targetTime
-        if (ytBridgeRef.current) ytBridgeRef.current.seekTo(targetTime)
+        const bridge = activeYoutubeBridge()
+        if (bridge) bridge.seekTo(targetTime)
         else pendingSeekRef.current = targetTime
       } else {
         audio.currentTime = targetTime
       }
       updateClock()
     }
-  }, [audio, getSubtitleTime, sentenceAt, updateClock])
+  }, [activeYoutubeBridge, audio, getSubtitleTime, sentenceAt, updateClock])
 
   const cycleLoop = useCallback(() => {
     const order: LoopMode[] = [0, 1, 3, 999]
@@ -903,7 +950,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const retry = useCallback(() => {
     const currentSlug = slugRef.current
-    if (currentSlug) loadTalk(currentSlug, getCurrentPlaybackTime())
+    if (!currentSlug) return
+    if (youtubeModeRef.current && ytVideoIdRef.current) {
+      pendingSeekRef.current = getCurrentPlaybackTime()
+      ytPendingPlayRef.current = ytVideoIdRef.current
+      setError(null)
+      setNotice('正在重新连接 YouTube 播放器')
+      setYoutubeRetry(value => value + 1)
+      return
+    }
+    loadTalk(currentSlug, getCurrentPlaybackTime())
   }, [getCurrentPlaybackTime, loadTalk])
 
   const value = useMemo<PlayerState>(() => ({
@@ -911,13 +967,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
     subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
-    youtubeBridgeReady, registerYoutubeBridge, onYoutubeState,
+    youtubeBridgeReady, youtubeRetry, registerYoutubeBridge, onYoutubeState,
   }), [
     manifest, manifestReady, manifestError, reloadManifest, slug, talk, loading, playing,
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
     subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
-    youtubeBridgeReady, registerYoutubeBridge, onYoutubeState,
+    youtubeBridgeReady, youtubeRetry, registerYoutubeBridge, onYoutubeState,
   ])
   const actions = useMemo<PlayerActions>(() => ({ playTalk, flushProgress: flushListenProgress }), [playTalk, flushListenProgress])
   const canPruneEpisodes = customManifestReady && builtinManifest.length > 0
