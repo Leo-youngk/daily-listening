@@ -62,6 +62,8 @@ interface PlayerState {
   /** 刷新当前正在播放的导入播客（如 AI 生成双语字幕完成后） */
   refreshTalk: (target?: string) => Promise<void>
   /** YouTube 内嵌视频桥接注册（供 Player.tsx 挂载 YouTubeEmbed 时调用） */
+  youtubeVideoMode: boolean
+  setYoutubeVideoMode: (enabled: boolean) => void
   youtubeBridgeReady: boolean
   youtubeRetry: number
   registerYoutubeBridge: (bridge: YoutubeBridge | null, videoId?: string) => void
@@ -141,13 +143,13 @@ export function useCatalog() {
 
 function audioErrorMessage(audio: HTMLAudioElement): string {
   switch (audio.error?.code) {
-    case MediaError.MEDIA_ERR_ABORTED:
+    case 1: // MEDIA_ERR_ABORTED
       return '音频加载已中止，请重试'
-    case MediaError.MEDIA_ERR_NETWORK:
+    case 2: // MEDIA_ERR_NETWORK
       return '音频网络请求失败，请检查网络后重试'
-    case MediaError.MEDIA_ERR_DECODE:
+    case 3: // MEDIA_ERR_DECODE
       return '音频解码失败，请切换音质或重试'
-    case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+    case 4: // MEDIA_ERR_SRC_NOT_SUPPORTED
       return '当前音频不可用，请切换音质或重试'
     default:
       return '音频加载失败，请重试'
@@ -197,6 +199,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const ytPlayingRef = useRef(false)
   const ytLastTimeRef = useRef(0)
   const ytLastDurationRef = useRef(0)
+  const ytAudioRetriedRef = useRef<string | null>(null)
+  const ytAudioFreshNonceRef = useRef(0)
+  const [youtubeVideoMode, setYoutubeVideoModeState] = useState(false)
   const [youtubeBridgeReady, setYoutubeBridgeReady] = useState(false)
   const [youtubeRetry, setYoutubeRetry] = useState(0)
 
@@ -431,7 +436,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [audio])
 
   /** 重新加载一集（换集、出错重试、换音质时用）：停掉当前音频，从头拉音频和字幕 */
-  const loadTalk = useCallback((target: string, at?: number, autoplay = true) => {
+  const loadTalk = useCallback((target: string, at?: number, autoplay = true, options?: { forceYoutubeVideo?: boolean; freshAudio?: boolean }) => {
     const meta = manifestBySlug.get(target)
     if (!meta) {
       setError('未找到这一集，请返回节目列表重试')
@@ -466,6 +471,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
     slugRef.current = target
     talkRef.current = null
+    ytAudioRetriedRef.current = null
     setSlug(target)
     setTalk(null)
     setLoading(true)
@@ -479,9 +485,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ytLastDurationRef.current = meta.duration || 0
     setClock({ time: startAt, duration: meta.duration || 0, currentIdx: -1 })
 
-    const isYoutube = source.startsWith('youtube://')
+    const isYoutube = source.startsWith('youtube://') || Boolean(options?.forceYoutubeVideo && meta.youtubeId)
     youtubeModeRef.current = isYoutube
-    ytVideoIdRef.current = isYoutube ? source.slice('youtube://'.length) : null
+    setYoutubeVideoModeState(isYoutube)
+    ytVideoIdRef.current = isYoutube
+      ? (source.startsWith('youtube://') ? source.slice('youtube://'.length) : (meta.youtubeId ?? null))
+      : null
     ytPendingPlayRef.current = null
     setYoutubeBridgeReady(Boolean(activeYoutubeBridge()))
     ytPlayingRef.current = false
@@ -503,9 +512,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     } else {
       audio.playbackRate = rate
       // 保持原生 URL，由 SW 直接读取本地片段；不把整集装进界面内存。
-      const isBlobOrProxy = source.startsWith('blob:') || source.startsWith('/api/podcasts/audio-proxy')
-      const resolvedOffline = isBlobOrProxy ? null : offlineSourceForTalk(target, source, quality)
-      audio.src = resolvedOffline?.source ?? source
+      const isYoutubeAudio = source.startsWith('/api/youtube/audio')
+      const isBlobOrProxy = source.startsWith('blob:') || source.startsWith('/api/podcasts/audio-proxy') || isYoutubeAudio
+      const resolvedOffline = (source.startsWith('blob:') || options?.freshAudio)
+        ? null
+        : offlineSourceForTalk(target, source, quality)
+      const audioSrc = resolvedOffline?.source ?? (
+        isYoutubeAudio && options?.freshAudio
+          ? `${source}&fresh=1&r=${++ytAudioFreshNonceRef.current}`
+          : source
+      )
+      audio.src = audioSrc
       if (resolvedOffline && resolvedOffline.quality !== quality) {
         setNotice(`未找到${quality === 'high' ? '高' : '标准'}音质的离线文件，已使用${resolvedOffline.quality === 'high' ? '高' : '标准'}音质`)
       }
@@ -679,11 +696,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setPlaying(true)
       setError(null)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' ? null : prev)
       updateCachePolicy()
     }
     const onPlaying = () => {
       if (youtubeModeRef.current) return
       setBuffering(false)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' ? null : prev)
       updateCachePolicy()
     }
     const onPause = () => {
@@ -704,14 +723,33 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (youtubeModeRef.current) return
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setBuffering(false)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' ? null : prev)
       applyPendingSeek()
       updateCachePolicy()
     }
     const onError = () => {
       if (youtubeModeRef.current) return
+      const activeSlug = slugRef.current
+      const rawSrc = audio.getAttribute?.('src') || audio.src || ''
+      if (activeSlug && rawSrc.includes('/api/youtube/audio') && ytAudioRetriedRef.current !== activeSlug) {
+        ytAudioRetriedRef.current = activeSlug
+        const resumePos = Number.isFinite(audio.currentTime) && audio.currentTime > 0
+          ? audio.currentTime
+          : pendingSeekRef.current
+        if (resumePos !== null && resumePos > 0) pendingSeekRef.current = resumePos
+        const retryUrl = new URL(rawSrc, window.location.origin)
+        retryUrl.searchParams.set('fresh', '1')
+        retryUrl.searchParams.set('r', String(++ytAudioFreshNonceRef.current))
+        setError(null)
+        setNotice('正在重新获取 YouTube 音频流…')
+        audio.src = `${retryUrl.pathname}${retryUrl.search}`
+        startPlayback()
+        return
+      }
       flushListenProgress()
       setBuffering(false)
       setPlaying(false)
+      setNotice(null)
       setError(audioErrorMessage(audio))
       setAudioCachePlayback(slugRef.current, false, true)
     }
@@ -758,7 +796,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.removeEventListener('ended', onEnded)
       audio.removeEventListener('progress', updateCachePolicy)
     }
-  }, [audio, flushListenProgress, sampleListenProgress, updateClock, updateCachePolicy])
+  }, [audio, flushListenProgress, sampleListenProgress, startPlayback, updateClock, updateCachePolicy])
 
   useEffect(() => {
     if (!playing) return
@@ -946,12 +984,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
     setQualityState(nextQuality)
     saveSettings({ audioQuality: nextQuality })
-    if (source.startsWith('youtube://')) return
+    if (youtubeModeRef.current || source.startsWith('youtube://')) return
     const position = audio.currentTime
     const shouldResume = !audio.paused
     pendingSeekRef.current = position
     audio.pause()
-    const resolvedOffline = offlineSourceForTalk(currentSlug, source, nextQuality)
+    const isProxy = source.startsWith('blob:') || source.startsWith('/api/podcasts/audio-proxy') || source.startsWith('/api/youtube/audio')
+    const resolvedOffline = source.startsWith('blob:') ? null : offlineSourceForTalk(currentSlug, source, nextQuality)
     audio.src = resolvedOffline?.source ?? source
     if (resolvedOffline && resolvedOffline.quality !== nextQuality) {
       setNotice(`未找到${nextQuality === 'high' ? '高' : '标准'}音质的离线文件，已使用${resolvedOffline.quality === 'high' ? '高' : '标准'}音质`)
@@ -959,8 +998,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setNotice(null)
     }
     if (shouldResume) startPlayback()
-    cacheTalkForReplay(currentSlug, nextQuality, source)
-    if (!shouldResume) updateCachePolicy()
+    if (!isProxy) {
+      cacheTalkForReplay(currentSlug, nextQuality, source)
+      if (!shouldResume) updateCachePolicy()
+    }
   }, [audio, manifestBySlug, quality, startPlayback, updateCachePolicy])
 
   const retry = useCallback(() => {
@@ -974,21 +1015,61 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setYoutubeRetry(value => value + 1)
       return
     }
-    loadTalk(currentSlug, getCurrentPlaybackTime())
+    loadTalk(currentSlug, getCurrentPlaybackTime(), true, { freshAudio: true })
   }, [getCurrentPlaybackTime, loadTalk])
+
+  const setYoutubeVideoMode = useCallback((enabled: boolean) => {
+    const currentSlug = slugRef.current
+    if (!currentSlug) return
+    const meta = manifestBySlug.get(currentSlug)
+    if (!meta?.youtubeId && !talkRef.current?.youtubeId) return
+    if (enabled === youtubeModeRef.current) return
+    loadTalk(currentSlug, getCurrentPlaybackTime(), true, { forceYoutubeVideo: enabled })
+  }, [getCurrentPlaybackTime, loadTalk, manifestBySlug])
+
+  // Register Lock Screen / Control Center / AirPods metadata and transport handlers for native audio.
+  useEffect(() => {
+    if (youtubeVideoMode || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+    const session = navigator.mediaSession
+    if (!talk) return
+    try {
+      if (typeof MediaMetadata !== 'undefined') {
+        session.metadata = new MediaMetadata({
+          title: talk.title,
+          artist: talk.speaker || talk.show || '每日听力',
+          album: talk.show || '每日听力',
+          artwork: talk.cover ? [{ src: talk.cover }] : [],
+        })
+      }
+      session.setActionHandler('play', () => startPlayback())
+      session.setActionHandler('pause', () => audio.pause())
+      session.setActionHandler('seekbackward', d => skip(-(d?.seekOffset || 10)))
+      session.setActionHandler('seekforward', d => skip(d?.seekOffset || 10))
+      session.setActionHandler('seekto', d => {
+        if (typeof d?.seekTime === 'number' && Number.isFinite(d.seekTime)) seek(d.seekTime)
+      })
+    } catch { /* ignore unsupported mediaSession actions */ }
+  }, [audio, seek, skip, startPlayback, talk, youtubeVideoMode])
+
+  useEffect(() => {
+    if (youtubeVideoMode || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return
+    try {
+      navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'
+    } catch { /* ignore */ }
+  }, [playing, youtubeVideoMode])
 
   const value = useMemo<PlayerState>(() => ({
     manifest, manifestReady, manifestError, reloadManifest, slug, talk, loading, playing,
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
     subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
-    youtubeBridgeReady, youtubeRetry, registerYoutubeBridge, onYoutubeState,
+    youtubeVideoMode, setYoutubeVideoMode, youtubeBridgeReady, youtubeRetry, registerYoutubeBridge, onYoutubeState,
   }), [
     manifest, manifestReady, manifestError, reloadManifest, slug, talk, loading, playing,
     buffering, error, notice, rate, loop, quality, playTalk, retry, toggle, pause, seek, skip,
     stepSentence, setRate, cycleLoop, setLoop, setQuality, sentenceAt,
     subtitleOffset, setSubtitleOffset, getSubtitleTime, refreshTalk,
-    youtubeBridgeReady, youtubeRetry, registerYoutubeBridge, onYoutubeState,
+    youtubeVideoMode, setYoutubeVideoMode, youtubeBridgeReady, youtubeRetry, registerYoutubeBridge, onYoutubeState,
   ])
   const actions = useMemo<PlayerActions>(() => ({ playTalk, flushProgress: flushListenProgress }), [playTalk, flushListenProgress])
   const canPruneEpisodes = customManifestReady && builtinManifest.length > 0

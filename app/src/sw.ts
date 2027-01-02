@@ -23,7 +23,8 @@ registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), {
 // exception: its Range requests must still be served from explicitly stored chunks offline.
 registerRoute(({ url, request }) => {
   if (url.origin === self.location.origin && url.pathname.startsWith('/api/')
-    && url.pathname !== '/api/podcasts/audio-proxy') return false
+    && url.pathname !== '/api/podcasts/audio-proxy'
+    && url.pathname !== '/api/youtube/audio') return false
   if (request.headers.get('accept')?.includes('text/event-stream')) return false
   return request.destination === 'audio' || (
     url.origin === self.location.origin && /^\/audio\/v1\/(standard|high)\/[a-z0-9_-]+\.(mp3|m4a)$/.test(url.pathname)

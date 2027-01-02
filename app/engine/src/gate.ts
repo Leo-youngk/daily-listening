@@ -9,6 +9,8 @@
  */
 import { DurableObject } from 'cloudflare:workers'
 import type { Env } from './env.ts'
+import { resolveYoutubeAudioLocal } from '../../functions/_lib/youtube-audio.ts'
+import type { ResolvedYoutubeAudio, YoutubeAudioQuality } from '../../functions/_lib/youtube-audio.ts'
 
 export interface GateConfig {
   rps: number
@@ -294,5 +296,17 @@ export class ProviderGate extends DurableObject<Env> {
     for (const state of this.gates.values()) {
       state.stats = { acquired: 0, denied: 0, ok: 0, rateLimited: 0, errors: 0, timeouts: 0, peakInflight: 0 }
     }
+  }
+
+  /** Stateless regional YouTube audio stream resolver (never touches quota/KV state). */
+  async resolveYoutubeAudio(
+    videoId: string,
+    quality: YoutubeAudioQuality = 'standard',
+    pinnedItag?: number,
+  ): Promise<ResolvedYoutubeAudio | null> {
+    return resolveYoutubeAudioLocal(videoId, quality, {
+      pinnedItag,
+      crossRegionOnly: true,
+    })
   }
 }

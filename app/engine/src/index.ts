@@ -73,6 +73,45 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (path === '/v1/health') return json({ ok: true, ling: Boolean(env.LING_API_KEY), apify: Boolean(env.APIFY_API_TOKEN) })
 
+  if (path === '/v1/internal/youtube-audio' && request.method === 'GET') {
+    const token = request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ?? ''
+    const authorized = url.hostname === 'engine' || (Boolean(env.ADMIN_TOKEN) && safeEqual(token, env.ADMIN_TOKEN?.trim() ?? ''))
+    if (!authorized) return json({ error: 'forbidden' }, 403)
+    const videoId = (url.searchParams.get('v') ?? '').trim()
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return json({ error: 'bad_video_id' }, 400)
+    const quality = url.searchParams.get('q') === 'high' ? 'high' : 'standard'
+    const rawItag = Number(url.searchParams.get('itag') ?? 0)
+    const pinnedItag = Number.isSafeInteger(rawItag) && rawItag > 0 ? rawItag : undefined
+    const continent = (url.searchParams.get('continent') ?? '').toUpperCase()
+    const excluded = new Set((url.searchParams.get('exclude') ?? '').split(',').map(s => s.trim()).filter(Boolean))
+    const allHints = ['wnam', 'weur', 'apac', 'enam'] as const
+    const preferred = new Set<string>(
+      continent === 'EU' || continent === 'AF' ? ['weur']
+        : continent === 'AS' || continent === 'OC' ? ['apac']
+        : continent === 'NA' || continent === 'SA' ? ['enam', 'wnam']
+        : [],
+    )
+    const activeHints = allHints.filter(h => !excluded.has(h))
+    const hints = activeHints.length ? activeHints : [...allHints]
+    const hasPreferred = hints.some(h => preferred.has(h))
+    const seed = Math.floor(Date.now() / 1000)
+    try {
+      const winner = await Promise.any(hints.map(async (hint, index) => {
+        if (hasPreferred && !preferred.has(hint)) {
+          await new Promise(resolve => setTimeout(resolve, 400))
+        }
+        const slot = (seed + index) % 4
+        const resolver = env.GATE.get(env.GATE.idFromName(`yt-audio-pool-${hint}-${slot}`), { locationHint: hint })
+        const result = await resolver.resolveYoutubeAudio(videoId, quality, pinnedItag)
+        if (!result) throw new Error(`no_audio_${hint}`)
+        return { ...result, region: hint }
+      }))
+      return json(winner, 200)
+    } catch {
+      return json({ error: 'audio_unavailable' }, 502)
+    }
+  }
+
   if (path === '/v1/episodes' && request.method === 'POST') {
     let input: CreateEpisodeRequest & { id: string }
     try {

@@ -6,14 +6,14 @@ import Cover from './Cover'
 
 /** 底部悬浮迷你播放器：封面 · 标题与节目名 · 播放/暂停，底边是收听进度 */
 export default function MiniPlayer() {
-  const { slug, talk, playing, toggle, playTalk, youtubeBridgeReady } = usePlayer()
+  const { slug, talk, playing, toggle, playTalk, youtubeBridgeReady, youtubeVideoMode } = usePlayer()
   const { time, duration } = usePlayerClock()
   if (!slug || !talk) return null
 
   const pct = duration ? Math.min(100, (time / duration) * 100) : 0
   const open = () => navigate(`/talk/${slug}`, undefined, { source: `mini:${slug}` })
   const onToggle = () => {
-    if (talk.youtubeId && !youtubeBridgeReady) {
+    if (talk.youtubeId && youtubeVideoMode && !youtubeBridgeReady) {
       playTalk(slug)
       open()
       return

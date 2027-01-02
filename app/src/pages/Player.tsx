@@ -897,8 +897,9 @@ export default function Player({ slug }: { slug: string }) {
   const outsideCaptionCoverage = !!(talk?.transcriptPartial && !talk.timestampsUnaligned && sentences.length && position.currentIdx < 0)
   const nowSentence = outsideCaptionCoverage ? undefined : sentences[nowIdx]
   const nowSentenceZh = nowSentence ? resolveSentenceZh(nowSentence, streamedTranslations) : ''
+  const showYoutubeEmbed = Boolean(displayTalk?.youtubeId && p.youtubeVideoMode)
   const close = () => {
-    if (displayTalk?.youtubeId && !p.youtubeBridgeReady) p.pause()
+    if (showYoutubeEmbed && !p.youtubeBridgeReady) p.pause()
     goBack('/programs')
   }
   const finished = !!talk && position.finished
@@ -918,7 +919,16 @@ export default function Player({ slug }: { slug: string }) {
       {p.error && (
         <div role="alert" className="player-status is-error">
           <p>{p.error}</p>
-          <button className="pill-button is-soft is-small" onClick={p.retry}>重新加载</button>
+          <div className="yt-diagnostic-actions">
+            <button type="button" className="pill-button is-soft is-small" onClick={p.retry}>重新加载</button>
+            {displayTalk?.youtubeId && !showYoutubeEmbed && (
+              <>
+                <button type="button" onClick={() => p.setYoutubeVideoMode(true)}>切换原视频播放</button>
+                <a href={`https://www.youtube.com/watch?v=${encodeURIComponent(displayTalk.youtubeId)}`} target="_blank" rel="noreferrer">在 YouTube 打开</a>
+                <button type="button" onClick={() => { p.pause(); setPublisherHint({ title: displayTalk.title, author: displayTalk.speaker ?? '' }) }}>查找发布方播客音频</button>
+              </>
+            )}
+          </div>
         </div>
       )}
       {p.notice && !p.error && <p role="status" className="player-notice">{p.notice}</p>}
@@ -999,7 +1009,7 @@ export default function Player({ slug }: { slug: string }) {
   const pageStyle = (tint ? { '--tint': tint } : undefined) as CSSProperties | undefined
 
   return (
-    <div className={cn('player-page', view === 'play' ? 'is-play' : 'is-text', displayTalk?.youtubeId && 'has-youtube')} style={pageStyle}>
+    <div className={cn('player-page', view === 'play' ? 'is-play' : 'is-text', showYoutubeEmbed && 'has-youtube')} style={pageStyle}>
       <header className="player-top safe-top">
         <button className="player-icon" onClick={close} aria-label="收起">
           <ChevronDownIcon />
@@ -1013,6 +1023,11 @@ export default function Player({ slug }: { slug: string }) {
         />
         <ActionMenu label="播放选项">
           <MenuItem className="app-menu-item" disabled={!talk} onSelect={() => setShowWords(true)}>本集词汇</MenuItem>
+          {displayTalk?.youtubeId && (
+            <MenuItem className="app-menu-item" onSelect={() => p.setYoutubeVideoMode(!p.youtubeVideoMode)}>
+              {p.youtubeVideoMode ? '切换为纯音频播放' : '切换为原视频播放'}
+            </MenuItem>
+          )}
           {talk?.youtubeId && !engine.managed && (
             <MenuItem className="app-menu-item" disabled={transcribing} onSelect={() => void handleGenerateSubtitles('repair')}>重新找原字幕</MenuItem>
           )}
@@ -1021,8 +1036,8 @@ export default function Player({ slug }: { slug: string }) {
         </ActionMenu>
       </header>
 
-      {/* YouTube 同步播放器：切换「播放 / 文稿」时不卸载，持续同步音频与双语字幕 */}
-      {displayTalk?.youtubeId && (
+      {/* 可选原视频模式：切换「播放 / 文稿」时不卸载，持续同步画面与双语字幕 */}
+      {showYoutubeEmbed && displayTalk?.youtubeId && (
         <div className="yt-player-wrap">
           <YouTubeEmbed
               videoId={displayTalk.youtubeId}
@@ -1041,7 +1056,7 @@ export default function Player({ slug }: { slug: string }) {
 
       {/* 播放：封面 · 标题 · 大按钮 */}
       {view === 'play' && <section className="player-now overflow-y-auto no-scrollbar vertical-scroll" aria-label="正在播放">
-        {!displayTalk?.youtubeId && (
+        {!showYoutubeEmbed && (
           <div className="player-now-art">
             <Cover src={displayTalk?.cover} className="player-now-cover" alt="" />
           </div>
@@ -1199,12 +1214,17 @@ export default function Player({ slug }: { slug: string }) {
 
             <h3 className="group-title">音频</h3>
             <div className="group">
-              <SettingRow label="音质" note={p.quality === 'high' ? '128 kbps · 更清晰' : '72 kbps · 起播更快'}>
+              <SettingRow
+                label="音质"
+                note={talk?.youtubeId
+                  ? (p.quality === 'high' ? '128 kbps AAC · 更清晰' : '48 kbps AAC · 省流量起播快')
+                  : (p.quality === 'high' ? '128 kbps · 更清晰' : '72 kbps · 起播更快')}
+              >
                 <Segmented kind="choice" size="sm" label="音质" value={p.quality}
                   options={[['standard', '标准'], ['high', '高']] as const}
                   onChange={v => { updateSettings({ audioQuality: v }); p.setQuality(v) }} />
               </SettingRow>
-              {!talk?.youtubeId && (
+              {!showYoutubeEmbed && (
                 <div className="group-row is-stacked">
                   <OfflineControl slug={slug} quality={p.quality} url={talk?.audioUrls?.[p.quality]} />
                 </div>

@@ -28,3 +28,12 @@ https://youtu.be/-d1dvrj_fMk
 正式轻量接口也已实际返回覆盖整集的 569 条英文字幕。长文稿在客户端按 48 句分组，最多 3 组并行，每组完成即保存中文并显示进度。失败时保留已经完成的分组，重试只处理缺失中文；分组结果也写入本机 AI 缓存。每个 HTTP 请求内部最多通常两批模型调用，减少长请求超时和边缘子请求额度风险。
 
 整集中文验收：正式站 569/569 条中文全部生成，刷新后仍保存，播放页面没有 JavaScript 错误。测试中一次临时 502 在重试后恢复，因此客户端对网络错误和 5xx 自动重试一次；不重复提交已完成分组，不重试参数错误等硬失败。
+
+## 直接音频播放（`/api/youtube/audio`）
+
+为解决 YouTube IFrame 嵌入在移动端 PWA 自动播放受限、锁屏/切后台中断、禁止嵌入视频（Error 101/150/153）及网络卡顿问题，导入的 YouTube 节目默认切换为同源原生 `<audio>` 播放（`/api/youtube/audio?v=<videoId>&q=standard|high`），同时在播放页菜单和错误栏保留「切换为原视频播放」与 YouTube 跳转。
+
+- **协议选型**：参考 `yt-dlp`、`NewPipeExtractor`、`Metrolist/innertubex` 与 `invidious-companion` 的最新实测结论，避开已受 ~1 MiB PO Token 截断的 `ANDROID`/`IOS` 客户端，优先使用带 `visitorData` 的 `VISIONOS`、`IOS_PRODUCER` 与 `ANDROID_KIDS` 客户端获取无加密、完整时长的 `audio/mp4`（AAC M4A，标准 `itag=139` 48 kbps / 高音质 `itag=140` 128 kbps）直链；自动过滤自动配音（auto-dubbed）与 DRC 音轨。
+- **反截断与多区容灾**：所有解析结果写入边缘缓存前均执行 1.2 MiB 偏移处的 Range 探活；当本地 Pages 边缘节点遇到 `LOGIN_REQUIRED` 风控时，自动通过服务绑定 `ENGINE` 调用 `daily-listening-engine` 的 `/v1/internal/youtube-audio`，并发竞速 `wnam`/`weur`/`apac`/`enam` 四个区域的 Durable Object 节点。
+- **iOS Safari 与离线兼容**：完整实现 `HEAD`、`Accept-Ranges: bytes`、`ETag`、`If-Range` itag 锁定、`206 Partial Content`（兼容 iOS `bytes=0-1` 探测与 2 MiB 分片上限）、`MediaSession` 锁屏控制及 Service Worker 离线分段缓存。
+

@@ -369,7 +369,14 @@ export default function YouTubeEmbed({
           },
         })
         playerRef.current = instance
-        try { instance.getIframe?.().setAttribute('title', 'YouTube 视频播放器') } catch { /* optional API */ }
+        try {
+          const iframe = instance.getIframe?.()
+          if (iframe) {
+            iframe.setAttribute('title', 'YouTube 视频播放器')
+            iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin')
+            iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share')
+          }
+        } catch { /* optional API */ }
 
         pollTimer = window.setInterval(() => {
           const p = playerRef.current

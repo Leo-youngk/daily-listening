@@ -24,6 +24,7 @@ import { onRequestGet as feed } from './app/functions/api/podcasts/feed.ts'
 import { onRequestGet as audio, onRequestHead as audioHead } from './app/functions/api/podcasts/audio-proxy.ts'
 import { onRequestGet as searchVideos } from './app/functions/api/youtube/search.ts'
 import { onRequestGet as importVideo } from './app/functions/api/youtube/import.ts'
+import { onRequestGet as youtubeAudio, onRequestHead as youtubeAudioHead } from './app/functions/api/youtube/audio.ts'
 
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const PUBLIC = join(ROOT, 'public'), APP = join(ROOT, 'app'), DIST = join(APP, 'dist')
@@ -41,6 +42,8 @@ const routes: Record<string, (context: CfPagesContext) => Promise<Response>> = {
   'HEAD /api/podcasts/audio-proxy': audioHead,
   'GET /api/youtube/search': searchVideos,
   'GET /api/youtube/import': importVideo,
+  'GET /api/youtube/audio': youtubeAudio,
+  'HEAD /api/youtube/audio': youtubeAudioHead,
 }
 
 /** Bounded preview cache; production continues using Cloudflare's Cache API. */

@@ -153,6 +153,10 @@ export async function fetchYoutubeVideo(url: string, signal?: AbortSignal, repai
   return res.json() as Promise<YoutubeImportResult>
 }
 
+export function youtubeAudioUrl(videoId: string, quality: 'standard' | 'high' = 'standard'): string {
+  return `/api/youtube/audio?v=${encodeURIComponent(videoId)}&q=${quality}`
+}
+
 function resolvePlayableUrl(ep: CustomEpisodeRecord): string {
   if (ep.localAudioBlob) {
     let url = blobUrlCache.get(ep.slug)
@@ -163,13 +167,22 @@ function resolvePlayableUrl(ep: CustomEpisodeRecord): string {
     return url
   }
   if (ep.youtubeId) {
-    return `youtube://${ep.youtubeId}`
+    return youtubeAudioUrl(ep.youtubeId, 'standard')
   }
   return proxyAudioUrl(ep.audioUrl)
 }
 
 export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestItem {
   const playable = resolvePlayableUrl(ep)
+  const audioUrls = ep.youtubeId && !ep.localAudioBlob
+    ? {
+      standard: youtubeAudioUrl(ep.youtubeId, 'standard'),
+      high: youtubeAudioUrl(ep.youtubeId, 'high'),
+    }
+    : {
+      standard: playable,
+      high: playable,
+    }
   return {
     slug: ep.slug,
     title: ep.title,
@@ -179,10 +192,7 @@ export function customEpisodeToManifestItem(ep: CustomEpisodeRecord): ManifestIt
     date: ep.date || new Date(ep.addedAt).toISOString().slice(0, 10),
     duration: ep.duration || 0,
     cover: ep.cover || '',
-    audioUrls: {
-      standard: playable,
-      high: playable,
-    },
+    audioUrls,
     zhSource: 'mt',
     cet6: ep.keywords.length,
     hard: 0,
