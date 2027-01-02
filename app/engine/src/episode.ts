@@ -39,8 +39,8 @@ import {
 import type { BatchPlan, GlossaryEntry, Priority } from './lib/translate.ts'
 import { chatStream, ProviderError } from './lib/providers.ts'
 import type { ProviderSpec } from './lib/providers.ts'
-import { AsrError, planWindows, probeMp3, recognizeWindow } from './lib/asr.ts'
-import type { Mp3Map } from './lib/asr.ts'
+import { AsrError, planWindows, probeAudio, recognizeWindow } from './lib/asr.ts'
+import type { AudioMap } from './lib/asr.ts'
 import { StorageGuard, StorageGuardError } from './lib/guard.ts'
 
 interface EpisodeMeta {
@@ -1136,12 +1136,20 @@ export class EpisodeEngine extends DurableObject<Env> {
   }
 
   private async advanceAsr(episode: EpisodeMeta) {
-    let map = this.meta<Mp3Map | null>('mp3', null)
+    let map = this.meta<AudioMap | null>('mp3', null)
     if (!map) {
+      // Reopen old MP3-only terminal failures exactly once, without deleting imported episodes or captions.
+      if (this.meta<number>('asrProbeVersion', 0) < 2) {
+        const previous = this.job('asr_probe')
+        if (previous?.status === 'failed' && ['unsupported_format', 'range_unsupported'].includes(previous.error ?? '')) {
+          this.putJob('asr_probe', 'asr_probe', { status: 'queued', attempts: 0, next_at: Date.now(), error: null })
+        }
+        this.setMeta('asrProbeVersion', 2)
+      }
       const probe = this.job('asr_probe') ?? (this.putJob('asr_probe', 'asr_probe', { status: 'queued' }), this.job('asr_probe')!)
       if (probe.status !== 'queued' || probe.next_at > Date.now()) return
       try {
-        map = await probeMp3(episode.audioUrl!, (u, init) => fetchPublicHttpUrl(u, { ...init, signal: AbortSignal.timeout(20_000) }, undefined, 10))
+        map = await probeAudio(episode.audioUrl!, (u, init) => fetchPublicHttpUrl(u, { ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000) }, undefined, 10))
         this.setMeta('mp3', map)
         if (!episode.durationSec || Math.abs(episode.durationSec - map.durationSec) > 5) {
           this.setMeta('episode', { ...episode, durationSec: Math.round(map.durationSec) })
@@ -1161,7 +1169,7 @@ export class EpisodeEngine extends DurableObject<Env> {
     const coverage = this.coverage() ?? { missing: [{ start: 0, end: map.durationSec }] } as EngineCoverage
     const missing = coverage.missing.length || this.meta('rev', null) ? coverage.missing : [{ start: 0, end: map.durationSec }]
     const playhead = this.meta<number>('playhead', 0)
-    for (const w of planWindows(missing, playhead)) {
+    for (const w of planWindows(missing, playhead, map.kind === 'container' ? 90 : undefined)) {
       this.sql.exec("INSERT INTO asr (start, end, status) VALUES (?, ?, 'queued') ON CONFLICT(start) DO NOTHING", Math.round(w.start * 100) / 100, Math.round(w.end * 100) / 100)
     }
   }
@@ -1386,7 +1394,7 @@ export class EpisodeEngine extends DurableObject<Env> {
   }
 
   private nextAsr(): WorkItem | null {
-    const map = this.meta<Mp3Map | null>('mp3', null)
+    const map = this.meta<AudioMap | null>('mp3', null)
     if (!map) return null
     const playhead = this.meta<number>('playhead', 0)
     const rows = this.sql.exec<{ start: number; end: number }>(
@@ -1815,21 +1823,22 @@ export class EpisodeEngine extends DurableObject<Env> {
   private async runAsr(item: WorkItem, lane: string): Promise<boolean> {
     const window = item.window!
     const episode = this.episode()!
-    const map = this.meta<Mp3Map | null>('mp3', null)
+    const map = this.meta<AudioMap | null>('mp3', null)
     if (!map || !this.env.AI) return false
     this.asrInflight.add(window.start)
     this.sql.exec("UPDATE asr SET status = 'running', next_at = ? WHERE start = ?", Date.now(), window.start)
     const provider: ProviderSpec = { kind: 'workers-ai', gate: 'whisper', model: 'whisper', ai: this.env.AI }
-    const seconds = window.end - window.start
-    const budget = await this.gateStub().reserve(`asr-sec:${today()}`, seconds, budgets(this.env).asrSecondsPerDay)
+    const budgetScope = `asr-sec:${today()}`
+    const seconds = window.end - window.start + 4 // includes boundary context
+    const budget = await this.gateStub().reserve(budgetScope, seconds, budgets(this.env).asrSecondsPerDay)
     if (!budget.ok) {
-      this.sql.exec("UPDATE asr SET status = 'retry', next_at = ?, error = 'asr_budget' WHERE start = ?", Date.now() + 3600_000, window.start)
+      this.sql.exec("UPDATE asr SET status = 'retry', next_at = ?, error = 'asr_budget' WHERE start = ?", afterDailyReset(), window.start)
       this.asrInflight.delete(window.start)
       return false
     }
     const lease = await this.acquire(provider, 2, 60_000)
     if (!lease) {
-      await this.gateStub().adjust(`asr-sec:${today()}`, -seconds)
+      await this.gateStub().adjust(budgetScope, -seconds)
       this.sql.exec("UPDATE asr SET status = 'retry', next_at = ? WHERE start = ?", Date.now() + 5_000, window.start)
       this.asrInflight.delete(window.start)
       return false
@@ -1838,29 +1847,34 @@ export class EpisodeEngine extends DurableObject<Env> {
     const started = Date.now()
     try {
       const result = await recognizeWindow(episode.audioUrl!, map, window, this.env.AI,
-        (u, init) => fetchPublicHttpUrl(u, { ...init, signal: AbortSignal.timeout(30_000) }, undefined, 10))
+        (u, init) => fetchPublicHttpUrl(u, { ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000) }, undefined, 10))
       this.addCost('asrSec', result.audioSec)
       // Each window is persisted as soon as it is recognized.
       await this.acceptTrack({ src: 'asr', provider: 'whisper', cues: result.cues, wholeTrack: false, timed: true, range: window }, episode.durationSec || map.durationSec)
       this.sql.exec("UPDATE asr SET status = 'done', audio_sec = ? WHERE start = ?", result.audioSec, window.start)
+      await this.gateStub().adjust(budgetScope, result.audioSec - seconds).catch(() => 0)
     } catch (error) {
       const err = error instanceof AsrError ? error : new AsrError('model_error', true)
       outcome = err.code === 'rate_limit' ? 'rate_limit' : 'error'
-      await this.gateStub().adjust(`asr-sec:${today()}`, -seconds)
+      await this.gateStub().adjust(budgetScope, -seconds)
       const row = this.sql.exec<{ attempts: number }>('SELECT attempts FROM asr WHERE start = ?', window.start).toArray()[0]
       const attempts = (row?.attempts ?? 0) + 1
       if (err.code === 'quota') {
         // Workers AI's daily allocation is used up for the whole account: wait for the reset instead of
         // failing, and close today's ASR budget so other episodes stop trying too.
         this.sql.exec("UPDATE asr SET status = 'retry', next_at = ?, error = 'quota' WHERE start = ?", afterDailyReset(), window.start)
-        await this.gateStub().adjust(`asr-sec:${today()}`, budgets(this.env).asrSecondsPerDay).catch(() => 0)
+        await this.gateStub().adjust(budgetScope, budgets(this.env).asrSecondsPerDay).catch(() => 0)
       } else if (err.code === 'source_changed') {
-        // Never mix timelines from two media versions: restart the probe.
-        this.sql.exec('DELETE FROM meta WHERE k = ?', 'mp3')
-        this.metaMap().delete('mp3')
-        this.sql.exec("DELETE FROM asr WHERE status != 'done'")
-        this.sql.exec('DELETE FROM jobs WHERE id = ?', 'asr_probe')
-      } else if (err.retryable || attempts < 3) {
+        // Do not mix timelines if any window from the previous media version was saved.
+        if (this.sql.exec("SELECT 1 AS x FROM asr WHERE status = 'done' LIMIT 1").toArray().length) {
+          this.sql.exec("UPDATE asr SET status = 'failed', error = 'source_changed' WHERE status != 'done'")
+        } else {
+          this.sql.exec('DELETE FROM meta WHERE k = ?', 'mp3')
+          this.metaMap().delete('mp3')
+          this.sql.exec("DELETE FROM asr WHERE status != 'done'")
+          this.sql.exec('DELETE FROM jobs WHERE id = ?', 'asr_probe')
+        }
+      } else if (attempts < (err.retryable ? 10 : 3)) {
         this.sql.exec("UPDATE asr SET status = 'retry', attempts = ?, next_at = ?, error = ? WHERE start = ?",
           attempts, Date.now() + BACKOFF[Math.min(BACKOFF.length - 1, attempts)], err.code, window.start)
       } else {

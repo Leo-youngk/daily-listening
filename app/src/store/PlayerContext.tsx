@@ -14,6 +14,7 @@ import { fetchJson } from '../lib/http'
 import { sentenceAt as findSentence } from '../lib/timeline'
 import { cacheTalkForReplay, offlineSourceForTalk, prepareOfflineSource, setAudioCachePlayback } from '../lib/offline'
 import { db, EPISODES_EVENT } from '../lib/db'
+import { PodcastPlaybackHealth, freshPodcastAudioUrl, isPodcastAudioProxy } from '../lib/podcast-playback-health'
 import { customEpisodeToManifestItem, listCustomEpisodes, loadCustomEpisodeTalk } from '../lib/podcasts'
 
 export type LoopMode = 0 | 1 | 3 | 999
@@ -201,6 +202,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const ytLastDurationRef = useRef(0)
   const ytAudioRetriedRef = useRef<string | null>(null)
   const ytAudioFreshNonceRef = useRef(0)
+  const podcastHealthRef = useRef(new PodcastPlaybackHealth())
+  const podcastFreshNonceRef = useRef(0)
+  const audioAttemptRef = useRef(0)
   const [youtubeVideoMode, setYoutubeVideoModeState] = useState(false)
   const [youtubeBridgeReady, setYoutubeBridgeReady] = useState(false)
   const [youtubeRetry, setYoutubeRetry] = useState(0)
@@ -386,7 +390,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (youtubeModeRef.current) return
     setError(null)
     setBuffering(true)
-    void audio.play().catch(handlePlayFailure)
+    const attempt = ++audioAttemptRef.current
+    const source = audio.getAttribute?.('src') || audio.src
+    if (isPodcastAudioProxy(source, window.location.origin)) {
+      podcastHealthRef.current.start(performance.now(), audio.currentTime)
+    }
+    void audio.play().catch(playError => {
+      if (attempt !== audioAttemptRef.current || source !== (audio.getAttribute?.('src') || audio.src)) return
+      if (playError instanceof DOMException && playError.name === 'NotAllowedError') podcastHealthRef.current.cancel()
+      handlePlayFailure(playError)
+    })
   }, [audio, handlePlayFailure])
 
   /** 只累计真实播放推进，跳转和缓冲造成的大时间差不会算进学习时长。 */
@@ -465,6 +478,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     // 先结算并暂停上一篇，避免 pause 事件或异步桥接事件把旧进度串写到新 slug。
     flushListenProgress()
     if (youtubeModeRef.current) activeYoutubeBridge()?.pause()
+    podcastHealthRef.current.reset()
+    audioAttemptRef.current++
     audio.pause()
     listenPositionRef.current = null
     listenPendingRef.current = 0
@@ -520,7 +535,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const audioSrc = resolvedOffline?.source ?? (
         isYoutubeAudio && options?.freshAudio
           ? `${source}&fresh=1&r=${++ytAudioFreshNonceRef.current}`
-          : source
+          : options?.freshAudio && isPodcastAudioProxy(source, window.location.origin)
+            ? freshPodcastAudioUrl(source, window.location.origin, ++podcastFreshNonceRef.current)
+            : source
       )
       audio.src = audioSrc
       if (resolvedOffline && resolvedOffline.quality !== quality) {
@@ -545,6 +562,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
 
     if (meta.isCustom) {
+      // The playlist metadata is sufficient for audio controls while IndexedDB/subtitles load.
+      const placeholder: TalkData = { ...meta, sentences: [], keywords: [], lemmas: {} }
+      talkRef.current = placeholder
+      setTalk(placeholder)
       loadCustomEpisodeTalk(target)
         .then(data => {
           if (requestRef.current?.id !== request.id) return
@@ -553,11 +574,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           setTalk(data)
           updateClock()
         })
-        .catch(fetchError => {
+        .catch(() => {
           if (requestRef.current?.id !== request.id) return
-          talkRef.current = null
-          setTalk(null)
-          setError(fetchError instanceof Error ? fetchError.message : '播客加载失败')
+          setNotice('字幕资料暂时无法读取，音频仍可播放')
         })
         .finally(() => {
           if (requestRef.current?.id === request.id) setLoading(false)
@@ -696,17 +715,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setPlaying(true)
       setError(null)
-      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' ? null : prev)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' ? null : prev)
       updateCachePolicy()
     }
     const onPlaying = () => {
       if (youtubeModeRef.current) return
       setBuffering(false)
-      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' ? null : prev)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' ? null : prev)
       updateCachePolicy()
     }
     const onPause = () => {
       if (youtubeModeRef.current) return
+      if (audio.paused && !audio.error && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) podcastHealthRef.current.cancel()
       flushListenProgress()
       setPlaying(false)
       setBuffering(false)
@@ -723,14 +743,38 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (youtubeModeRef.current) return
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setBuffering(false)
-      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' ? null : prev)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' ? null : prev)
       applyPendingSeek()
       updateCachePolicy()
+    }
+    const recoverPodcastAudio = (outcome: 'retry' | 'failed' | null) => {
+      if (!outcome || youtubeModeRef.current) return false
+      const rawSrc = audio.getAttribute?.('src') || audio.src || ''
+      if (!isPodcastAudioProxy(rawSrc, window.location.origin)) return false
+      if (outcome === 'failed') {
+        setNotice(null)
+        setBuffering(false)
+        setPlaying(false)
+        setError('播客音频长时间未能播放，请重试或检查网络')
+        audioAttemptRef.current++
+        audio.pause()
+        return true
+      }
+      const resumePos = Number.isFinite(audio.currentTime) && audio.currentTime > 0
+        ? audio.currentTime : pendingSeekRef.current
+      if (resumePos !== null) pendingSeekRef.current = resumePos
+      setError(null)
+      setNotice('正在重新连接播客音频…')
+      audioAttemptRef.current++
+      audio.src = freshPodcastAudioUrl(rawSrc, window.location.origin, ++podcastFreshNonceRef.current)
+      startPlayback()
+      return true
     }
     const onError = () => {
       if (youtubeModeRef.current) return
       const activeSlug = slugRef.current
       const rawSrc = audio.getAttribute?.('src') || audio.src || ''
+      if (isPodcastAudioProxy(rawSrc, window.location.origin) && recoverPodcastAudio(podcastHealthRef.current.failed())) return
       if (activeSlug && rawSrc.includes('/api/youtube/audio') && ytAudioRetriedRef.current !== activeSlug) {
         ytAudioRetriedRef.current = activeSlug
         const resumePos = Number.isFinite(audio.currentTime) && audio.currentTime > 0
@@ -759,6 +803,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setAudioCachePlayback(slugRef.current, false, true)
     }
     const onEnded = () => {
+      podcastHealthRef.current.cancel()
       flushListenProgress()
       setPlaying(false)
       setBuffering(false)
@@ -766,10 +811,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       updateCachePolicy()
     }
     const onTimeUpdate = () => {
+      podcastHealthRef.current.observe(performance.now(), audio.currentTime)
       sampleListenProgress()
       updateClock()
       updateCachePolicy()
     }
+    const healthTimer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') {
+        podcastHealthRef.current.seek(performance.now(), audio.currentTime)
+        return
+      }
+      recoverPodcastAudio(podcastHealthRef.current.poll(performance.now(), audio.currentTime))
+    }, 1000)
     audio.addEventListener('timeupdate', onTimeUpdate)
     audio.addEventListener('loadedmetadata', onMetadata)
     audio.addEventListener('durationchange', updateClock)
@@ -783,6 +836,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audio.addEventListener('ended', onEnded)
     audio.addEventListener('progress', updateCachePolicy)
     return () => {
+      window.clearInterval(healthTimer)
       audio.removeEventListener('timeupdate', onTimeUpdate)
       audio.removeEventListener('loadedmetadata', onMetadata)
       audio.removeEventListener('durationchange', updateClock)
@@ -850,7 +904,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return
     }
     if (audio.paused) startPlayback()
-    else audio.pause()
+    else { podcastHealthRef.current.cancel(); audioAttemptRef.current++; audio.pause() }
   }, [activeYoutubeBridge, audio, requestYoutubePlay, startPlayback])
 
   const pause = useCallback(() => {
@@ -860,6 +914,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       activeYoutubeBridge()?.pause()
       return
     }
+    podcastHealthRef.current.cancel()
+    audioAttemptRef.current++
     audio.pause()
   }, [activeYoutubeBridge, audio])
 
@@ -867,6 +923,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const requestedTime = Number.isFinite(time) ? time : 0
     const maxDur = getCurrentPlaybackDuration() || requestedTime
     const safeTime = Math.max(0, Math.min(requestedTime, maxDur))
+    podcastHealthRef.current.seek(performance.now(), safeTime)
     const targetSentence = sentenceAt(safeTime - offsetRef.current)
     // 用户主动跳句/拖进度时，单句循环应跟随新的句子，不能下一帧跳回旧句。
     if (loopRef.current !== 0 && targetSentence >= 0 && targetSentence !== loopSentenceRef.current) {
@@ -988,6 +1045,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const position = audio.currentTime
     const shouldResume = !audio.paused
     pendingSeekRef.current = position
+    podcastHealthRef.current.reset()
+    audioAttemptRef.current++
     audio.pause()
     const isProxy = source.startsWith('blob:') || source.startsWith('/api/podcasts/audio-proxy') || source.startsWith('/api/youtube/audio')
     const resolvedOffline = source.startsWith('blob:') ? null : offlineSourceForTalk(currentSlug, source, nextQuality)
@@ -1042,7 +1101,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         })
       }
       session.setActionHandler('play', () => startPlayback())
-      session.setActionHandler('pause', () => audio.pause())
+      session.setActionHandler('pause', () => { podcastHealthRef.current.cancel(); audioAttemptRef.current++; audio.pause() })
       session.setActionHandler('seekbackward', d => skip(-(d?.seekOffset || 10)))
       session.setActionHandler('seekforward', d => skip(d?.seekOffset || 10))
       session.setActionHandler('seekto', d => {

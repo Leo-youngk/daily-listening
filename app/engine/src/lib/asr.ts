@@ -1,10 +1,11 @@
 /**
- * Gap-only speech recognition for range-readable MP3 sources.
+ * Gap-only speech recognition for podcast audio (MP3 and AAC/M4A).
  *
  * The media is probed once (ID3 size, first frame, Xing/Info/VBRI header) to map
  * time to byte offsets, so any missing window can be fetched and recognized
  * directly — no replay from 0:00, no player involvement.
  */
+import { ADTS, MP3, MP4, BufferTarget, EncodedAudioPacketSource, EncodedPacketSink, Input, Mp3OutputFormat, Mp4OutputFormat, Output, UrlSource } from 'mediabunny'
 import { completeMp3Frames } from '../../../functions/_lib/mp3-frames.ts'
 import type { CoverageInterval } from '../../../shared/engine-protocol.ts'
 import type { RawCue } from './captions.ts'
@@ -29,6 +30,20 @@ export interface Mp3Map {
   /** Final URL after tracking redirects; reused for later ranges when the CDN allows it. */
   url?: string
 }
+
+/** A real sample table / packet timeline, not a bitrate estimate. The old MP3 map stays compatible. */
+export interface ContainerMap {
+  kind: 'container'
+  codec: 'aac' | 'mp3'
+  durationSec: number
+  fileSize?: number
+  etag?: string
+}
+export type AudioMap = Mp3Map | ContainerMap
+type AudioFetcher = (url: string, init: RequestInit) => Promise<Response>
+const MAX_CLIP_BYTES = 10 * 1024 * 1024
+const MAX_SEQUENTIAL_BYTES = 64 * 1024 * 1024
+const MAX_MEDIA_SECONDS = 24 * 60 * 60
 
 const MPEG1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
 const MPEG2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
@@ -137,13 +152,194 @@ export async function probeMp3(url: string, fetcher: (url: string, init: Request
   }
   const range = /^bytes \d+-\d+\/(\d+)$/i.exec(response.headers.get('content-range') ?? '')
   const type = (response.headers.get('content-type') ?? '').toLowerCase()
-  const head = new Uint8Array(await response.arrayBuffer())
-  if (response.status !== 206 || !range) throw new AsrError('range_unsupported')
-  if (type && !/mpeg|mp3|octet-stream|audio\/x-mp3/.test(type)) throw new AsrError('unsupported_format')
+  // Never buffer an entire episode when an origin ignores a Range.
+  if (response.status !== 206 || !range) {
+    await response.body?.cancel().catch(() => {})
+    throw new AsrError(response.status === 200 || response.status === 416 ? 'range_unsupported' : 'source_error', response.status !== 200 && response.status !== 416)
+  }
+  if (type && !/mpeg|mp3|octet-stream|audio\/x-mp3/.test(type)) {
+    await response.body?.cancel().catch(() => {})
+    throw new AsrError('unsupported_format')
+  }
+  const contentRange = /^bytes 0-(\d+)\/(\d+)$/i.exec(response.headers.get('content-range') ?? '')
+  if (!contentRange || Number(contentRange[1]) > 65535) {
+    await response.body?.cancel().catch(() => {})
+    throw new AsrError('range_unsupported')
+  }
+  const head = await readBounded(response, 65536)
   const map = parseMp3Map(head, Number(range[1]), response.headers.get('etag') ?? undefined)
   if (!map) throw new AsrError('unsupported_format')
   if (response.url && response.url !== url) map.url = response.url
   return map
+}
+
+/** Bound even a malformed chunked response; the origin may not honor the advertised length. */
+async function readBounded(response: Response, limit: number): Promise<Uint8Array> {
+  if (!response.body) throw new AsrError('source_error', true)
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > limit) throw new AsrError('range_unsupported')
+      chunks.push(value)
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+  const out = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength }
+  return out
+}
+
+/**
+ * Mediabunny only demuxes and remuxes compressed packets. No WebCodecs, PCM decoding,
+ * native FFmpeg or full-file buffering. All requests still use the caller's public-URL
+ * validator, including redirects; do not substitute unrestricted fetch here.
+ */
+function openContainer(url: string, fetcher: AudioFetcher, expected?: ContainerMap) {
+  let etag = expected?.etag
+  let fileSize = expected?.fileSize
+  let requests = 0
+  let bytesRead = 0
+  let failure: AsrError | undefined
+  const fail = (code: AsrError['code'], retryable = false): never => {
+    failure = new AsrError(code, retryable)
+    throw failure
+  }
+  const verify = (size?: number, tag?: string) => {
+    if ((fileSize !== undefined && size !== undefined && size !== fileSize)
+      || (etag && tag && tag !== etag)) fail('source_changed')
+    fileSize ??= size
+    etag ??= tag
+  }
+  const input = new Input({
+    formats: [MP4, ADTS, MP3],
+    source: new UrlSource(url, {
+      maxCacheSize: 8 * 1024 * 1024,
+      parallelism: 1,
+      requestInit: { headers: { 'User-Agent': 'DailyListeningPodcastClient/2.0', 'Accept-Encoding': 'identity' } },
+      getRetryDelay: (attempts) => !failure && attempts < 2 ? 0.2 : null,
+      handleUnhandledError: () => {},
+      fetchFn: async (resource, init) => {
+        if (++requests > 32) return fail('source_error', true)
+        const requestUrl = typeof resource === 'string' ? resource : resource instanceof URL ? resource.href : resource.url
+        const response = await fetcher(requestUrl, init ?? {})
+        const reject = async (code: AsrError['code'], retryable = false): Promise<never> => {
+          await response.body?.cancel().catch(() => {})
+          return fail(code, retryable)
+        }
+        if (response.status !== 200 && response.status !== 206 && response.status !== 416) {
+          return reject('source_error', true)
+        }
+        const tag = response.headers.get('etag') ?? undefined
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('content-range') ?? '')
+        const requested = /^bytes=(\d+)-/i.exec(new Headers(init?.headers).get('range') ?? '')
+        const length = Number(response.headers.get('content-length'))
+        const unsatisfied = /^bytes \*\/(\d+)$/i.exec(response.headers.get('content-range') ?? '')
+        const size = range ? Number(range[3]) : unsatisfied ? Number(unsatisfied[1]) : response.status === 200 && length > 0 ? length : undefined
+        try {
+          verify(size, tag)
+          if (response.status === 206 && (!range || Number(range[2]) < Number(range[1]) || Number(range[2]) >= Number(range[3]) || (requested && Number(range[1]) !== Number(requested[1])))) {
+            return await reject('range_unsupported')
+          }
+        } catch (error) {
+          await response.body?.cancel().catch(() => {})
+          throw error
+        }
+        if (response.status === 416) return response
+        if (response.headers.get('content-encoding') && response.headers.get('content-encoding') !== 'identity') {
+          return reject('range_unsupported')
+        }
+        const mime = (response.headers.get('content-type') ?? '').toLowerCase()
+        if (/^text\/|html|svg|javascript|xml/.test(mime)) return reject('unsupported_format')
+        if (!response.body) return reject('source_error', true)
+        // For origins without Range, a small known file may be read sequentially. Large ones
+        // are not silently downloaded afresh for every window on a Worker.
+        if (response.status === 200 && size !== undefined && size > MAX_SEQUENTIAL_BYTES) return reject('range_unsupported')
+        const reader = response.body.getReader()
+        const stream = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read()
+              if (done) { controller.close(); return }
+              bytesRead += value.byteLength
+              if (bytesRead > MAX_SEQUENTIAL_BYTES) {
+                await reader.cancel().catch(() => {})
+                failure = new AsrError('range_unsupported')
+                controller.error(failure)
+                return
+              }
+              controller.enqueue(value)
+            } catch (error) { controller.error(error) }
+          },
+          cancel: () => reader.cancel().catch(() => {}),
+        })
+        return new Response(stream, { status: response.status, headers: response.headers })
+      },
+    }),
+  })
+  return {
+    input,
+    identity: () => ({ etag, fileSize }),
+    error: (error: unknown) => failure ?? (error instanceof AsrError ? error :
+      new AsrError(/unsupported|format|codec/i.test(String(error)) ? 'unsupported_format' : 'source_error',
+        !/unsupported|format|codec/i.test(String(error)))),
+  }
+}
+
+export async function probeAudio(url: string, fetcher: AudioFetcher): Promise<AudioMap> {
+  try { return await probeMp3(url, fetcher) } catch (error) {
+    if (!(error instanceof AsrError) || !['unsupported_format', 'range_unsupported'].includes(error.code)) throw error
+  }
+  const media = openContainer(url, fetcher)
+  try {
+    const track = await media.input.getPrimaryAudioTrack()
+    const codec = await track?.getCodec()
+    if (!track || (codec !== 'aac' && codec !== 'mp3')) throw new AsrError('unsupported_format')
+    const durationSec = await track.computeDuration()
+    if (!Number.isFinite(durationSec) || durationSec <= 0 || durationSec > MAX_MEDIA_SECONDS) throw new AsrError('unsupported_format')
+    return { kind: 'container', codec, durationSec, ...media.identity() }
+  } catch (error) { throw media.error(error) } finally { media.input.dispose() }
+}
+
+async function containerClip(url: string, map: ContainerMap, from: number, to: number, fetcher: AudioFetcher) {
+  const media = openContainer(url, fetcher, map)
+  try {
+    const track = await media.input.getPrimaryAudioTrack()
+    if (!track || await track.getCodec() !== map.codec) throw new AsrError('source_changed')
+    const config = await track.getDecoderConfig()
+    const sink = new EncodedPacketSink(track)
+    const first = await sink.getPacket(from) ?? await sink.getFirstPacket()
+    if (!first || first.timestamp >= to) throw new AsrError('empty')
+    const target = new BufferTarget()
+    const output = new Output({
+      format: map.codec === 'aac' ? new Mp4OutputFormat({ fastStart: 'in-memory' }) : new Mp3OutputFormat(),
+      target,
+    })
+    const source = new EncodedAudioPacketSource(map.codec)
+    output.addAudioTrack(source)
+    await output.start()
+    const start = first.timestamp
+    let count = 0, end = start, length = 0
+    for await (const packet of sink.packets(first)) {
+      if (packet.timestamp >= to) break
+      length += packet.data.byteLength
+      if (length > MAX_CLIP_BYTES) throw new AsrError('unsupported_format')
+      await source.add(packet.clone({ timestamp: packet.timestamp - start }), count++ === 0 && config ? { decoderConfig: config } : undefined)
+      end = packet.timestamp + packet.duration
+    }
+    if (!count || end <= start) throw new AsrError('empty')
+    if (end < to - 1.5) throw new AsrError('source_error', true)
+    await output.finalize()
+    if (!target.buffer || target.buffer.byteLength > MAX_CLIP_BYTES) throw new AsrError('unsupported_format')
+    return { clip: new Uint8Array(target.buffer), clipStart: start, seconds: end - start }
+  } catch (error) { throw media.error(error) } finally { media.input.dispose() }
 }
 
 function base64(bytes: Uint8Array): string {
@@ -158,45 +354,51 @@ function base64(bytes: Uint8Array): string {
  */
 export async function recognizeWindow(
   url: string,
-  map: Mp3Map,
+  map: AudioMap,
   window: CoverageInterval,
   ai: AiBinding,
   fetcher: (url: string, init: RequestInit) => Promise<Response>,
 ): Promise<{ cues: RawCue[]; start: number; end: number; audioSec: number }> {
   const from = Math.max(0, window.start - (window.start > 0 ? OVERLAP_SEC : 0))
   const to = Math.min(map.durationSec, window.end + OVERLAP_SEC)
-  const b0 = Math.max(map.audioStart, byteForTime(map, from) - 2_048)
-  const b1 = Math.min(map.totalBytes - 1, byteForTime(map, to) + 2_048)
-  const init = { headers: { Range: `bytes=${b0}-${b1}`, 'User-Agent': 'DailyListeningPodcastClient/2.0' } }
-  let response = await fetcher(map.url ?? url, init)
-  if (map.url && response.status !== 206) {
-    // Signed CDN URLs expire: go through the publisher's redirect chain again.
-    await response.body?.cancel().catch(() => {})
-    response = await fetcher(url, init)
+  let clip: Uint8Array, clipStart: number, seconds: number
+  if (map.kind === 'container') {
+    ({ clip, clipStart, seconds } = await containerClip(url, map, from, to, fetcher))
+  } else {
+    const b0 = Math.max(map.audioStart, byteForTime(map, from) - 2_048)
+    const b1 = Math.min(map.totalBytes - 1, byteForTime(map, to) + 2_048)
+    const init = { headers: { Range: `bytes=${b0}-${b1}`, 'User-Agent': 'DailyListeningPodcastClient/2.0' } }
+    let response = await fetcher(map.url ?? url, init)
+    if (map.url && response.status !== 206) {
+      // Signed CDN URLs expire: go through the publisher's redirect chain again.
+      await response.body?.cancel().catch(() => {})
+      response = await fetcher(url, init)
+    }
+    if (response.status === 429 || response.status >= 500) {
+      await response.body?.cancel().catch(() => {})
+      throw new AsrError('source_error', true)
+    }
+    const etag = response.headers.get('etag') ?? undefined
+    const range = /^bytes (\d+)-\d+\/(\d+)$/i.exec(response.headers.get('content-range') ?? '')
+    if (response.status !== 206 || !range || Number(range[1]) !== b0) {
+      await response.body?.cancel().catch(() => {})
+      throw new AsrError('range_unsupported')
+    }
+    // A different file size or ETag means a different media version: never mix timelines.
+    if (Number(range[2]) !== map.fileSize || (map.etag && etag && etag !== map.etag)) {
+      await response.body?.cancel().catch(() => {})
+      throw new AsrError('source_changed')
+    }
+    const bytes = await readBounded(response, MAX_CLIP_BYTES)
+    const frames = completeMp3Frames(bytes)
+    if (!frames) throw new AsrError('unsupported_format')
+    clipStart = timeForByte(map, b0 + frames.start)
+    clip = bytes.subarray(frames.start, frames.end)
+    seconds = frames.seconds
   }
-  if (response.status === 429 || response.status >= 500) {
-    await response.body?.cancel().catch(() => {})
-    throw new AsrError('source_error', true)
-  }
-  const etag = response.headers.get('etag') ?? undefined
-  const range = /^bytes (\d+)-\d+\/(\d+)$/i.exec(response.headers.get('content-range') ?? '')
-  if (response.status !== 206 || !range || Number(range[1]) !== b0) {
-    await response.body?.cancel().catch(() => {})
-    throw new AsrError('range_unsupported')
-  }
-  // A different file size or ETag means a different media version: never mix timelines.
-  if (Number(range[2]) !== map.fileSize || (map.etag && etag && etag !== map.etag)) {
-    await response.body?.cancel().catch(() => {})
-    throw new AsrError('source_changed')
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  const frames = completeMp3Frames(bytes)
-  if (!frames) throw new AsrError('unsupported_format')
-  const clipStart = timeForByte(map, b0 + frames.start)
-  const clip = bytes.subarray(frames.start, frames.end)
   let result: { text?: string; segments?: Array<{ start?: number; end?: number; text?: string }> }
   try {
-    result = await ai.run(WHISPER_MODEL, { audio: base64(clip), language: 'en', task: 'transcribe', vad_filter: true }) as typeof result
+    result = await ai.run(WHISPER_MODEL, { audio: base64(clip), task: 'transcribe', vad_filter: true }) as typeof result
   } catch (error) {
     const message = String((error as Error)?.message ?? '')
     if (/3036|neurons|daily/i.test(message)) throw new AsrError('quota')
@@ -207,12 +409,13 @@ export async function recognizeWindow(
   for (const s of result.segments ?? []) {
     const text = (s.text ?? '').trim()
     if (!text || typeof s.start !== 'number' || typeof s.end !== 'number' || s.end <= s.start) continue
-    const start = clipStart + s.start
-    const end = clipStart + Math.min(s.end, frames.seconds)
+    const start = Math.max(0, clipStart + s.start)
+    const end = clipStart + Math.min(s.end, seconds)
     // Keep only text whose midpoint is inside the requested window (overlap is for context).
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue
     const mid = (start + end) / 2
     if (mid < window.start || mid > window.end) continue
     cues.push({ start, end, text })
   }
-  return { cues, start: window.start, end: window.end, audioSec: frames.seconds }
+  return { cues, start: window.start, end: window.end, audioSec: seconds }
 }

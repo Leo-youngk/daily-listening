@@ -39,19 +39,27 @@ it('P09 no redirect hop to a private address is fetched', async () => {
   }))
 })
 
-it('P10 audio proxy preserves byte ranges, validators, status, bytes and HEAD bodylessness', async () => {
+it('P10 audio proxy preserves real byte ranges, validators, status, bytes and HEAD bodylessness', async () => {
   await fc.assert(fc.asyncProperty(fc.uint8Array({ minLength: 1, maxLength: 1000 }), fc.boolean(), async (bytes, head) => {
+    const end = 4 + bytes.length - 1
+    const total = end + 96
+    const range = `bytes=4-${end}`
+    const contentRange = `bytes 4-${end}/${total}`
     const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
-      expect(new Headers(init.headers).get('range')).toBe('bytes=4-8')
-      expect(new Headers(init.headers).get('if-range')).toBe('"v1"')
+      expect(new Headers(init.headers).get('range')).toBe(head ? null : range)
+      expect(new Headers(init.headers).get('if-range')).toBe(head ? null : '"v1"')
       expect(init.redirect).toBe('manual')
-      return new Response(head ? null : bytes, { status: 206, headers: { 'Content-Length': String(bytes.length), 'Content-Range': 'bytes 4-8/100', ETag: '"v1"' } })
+      return new Response(head ? null : bytes, { status: head ? 200 : 206, headers: {
+        'Content-Length': String(head ? total : bytes.length),
+        ...(head ? {} : { 'Content-Range': contentRange }), ETag: '"v1"',
+      } })
     })
     vi.stubGlobal('fetch', fetchMock)
-    const context: CfPagesContext = { request: new Request('https://app.example/api?url=https://audio.example/file', { method: head ? 'HEAD' : 'GET', headers: { Range: 'bytes=4-8', 'If-Range': '"v1"' } }), env: { ASSETS: { fetch: async () => new Response() } }, waitUntil() {} }
+    const context: CfPagesContext = { request: new Request('https://app.example/api?url=https://audio.example/file', { method: head ? 'HEAD' : 'GET', headers: { Range: range, 'If-Range': '"v1"' } }), env: { ASSETS: { fetch: async () => new Response() } }, waitUntil() {} }
     const result = await (head ? onRequestHead(context) : onRequestGet(context))
-    expect(result.status).toBe(206)
-    expect(result.headers.get('content-range')).toBe('bytes 4-8/100')
+    expect(result.status).toBe(head ? 200 : 206)
+    expect(result.headers.get('content-range')).toBe(head ? null : contentRange)
+    expect(result.headers.get('etag')).toBe('"v1"')
     expect(new Uint8Array(await result.arrayBuffer())).toEqual(head ? new Uint8Array() : bytes)
   }), { numRuns: 100 })
 })

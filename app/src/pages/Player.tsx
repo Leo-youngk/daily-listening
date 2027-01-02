@@ -915,7 +915,7 @@ export default function Player({ slug }: { slug: string }) {
           <button className="pill-button is-soft is-small" onClick={p.reloadManifest}>重新加载</button>
         </div>
       )}
-      {p.loading && <p role="status" className="player-status">正在加载音频与字幕…</p>}
+      {p.loading && <p role="status" className="player-status">正在读取节目资料与字幕…</p>}
       {p.error && (
         <div role="alert" className="player-status is-error">
           <p>{p.error}</p>
