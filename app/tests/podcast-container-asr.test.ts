@@ -59,6 +59,27 @@ describe('managed podcast AAC/M4A windows', () => {
     })
   }
 
+  it('reuses the publisher-validated final CDN URL and falls back when it expires', async () => {
+    const cdn = 'https://cdn.example/episode.m4a'
+    const fetch = origin(front)
+    const redirected = vi.fn(async (target: string, init: RequestInit) => {
+      const response = await fetch(target, init)
+      Object.defineProperty(response, 'url', { value: cdn })
+      return response
+    })
+    const map = await probeAudio(url, redirected)
+    expect(map).toMatchObject({ kind: 'container', url: cdn })
+    const expired = vi.fn(async (target: string, init: RequestInit) => {
+      if (target === cdn) return new Response(null, { status: 403 })
+      return redirected(target, init)
+    })
+    const run = vi.fn(async () => ({ segments: [{ start: 2.5, end: 3.4, text: 'test speech' }] }))
+    const result = await recognizeWindow(url, map, { start: 6, end: 9 }, { run }, expired)
+    expect(expired.mock.calls[0][0]).toBe(cdn)
+    expect(expired.mock.calls[1][0]).toBe(url)
+    expect(result.cues).toHaveLength(1)
+  })
+
   it('detects enclosure identity changes without submitting mixed audio to AI', async () => {
     const map = await probeAudio(url, origin(front))
     const run = vi.fn()

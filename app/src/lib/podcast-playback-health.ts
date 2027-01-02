@@ -47,3 +47,21 @@ export function freshPodcastAudioUrl(source: string, origin: string, nonce: numb
   url.searchParams.set('r', String(nonce))
   return url.pathname + url.search
 }
+
+/** A direct alternative is only the original, public-looking HTTPS enclosure selected by the user.
+ * Never redirect media playback to credentials, literal IPs, local names or arbitrary ports.
+ * The engine still validates all server-side requests and redirects independently.
+ */
+export function directPodcastAudioUrl(source: string, origin: string): string | null {
+  if (!isPodcastAudioProxy(source, origin)) return null
+  try {
+    const raw = new URL(source, origin).searchParams.get('url')
+    if (!raw) return null
+    const url = new URL(raw)
+    const host = url.hostname.toLowerCase().replace(/\.$/, '')
+    if (url.protocol !== 'https:' || url.username || url.password || url.port
+      || !/^[a-z0-9.-]+$/i.test(host) || !host.includes('.') || /^[0-9.]+$/.test(host)
+      || /(?:^|\.)(?:localhost|local|internal|lan|home|test|invalid|onion)$/.test(host)) return null
+    return url.href
+  } catch { return null }
+}

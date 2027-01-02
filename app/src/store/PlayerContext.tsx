@@ -14,7 +14,7 @@ import { fetchJson } from '../lib/http'
 import { sentenceAt as findSentence } from '../lib/timeline'
 import { cacheTalkForReplay, offlineSourceForTalk, prepareOfflineSource, setAudioCachePlayback } from '../lib/offline'
 import { db, EPISODES_EVENT } from '../lib/db'
-import { PodcastPlaybackHealth, freshPodcastAudioUrl, isPodcastAudioProxy } from '../lib/podcast-playback-health'
+import { PodcastPlaybackHealth, directPodcastAudioUrl, freshPodcastAudioUrl, isPodcastAudioProxy } from '../lib/podcast-playback-health'
 import { customEpisodeToManifestItem, listCustomEpisodes, loadCustomEpisodeTalk } from '../lib/podcasts'
 
 export type LoopMode = 0 | 1 | 3 | 999
@@ -204,6 +204,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const ytAudioFreshNonceRef = useRef(0)
   const podcastHealthRef = useRef(new PodcastPlaybackHealth())
   const podcastFreshNonceRef = useRef(0)
+  const directPodcastSourceRef = useRef<string | null>(null)
   const audioAttemptRef = useRef(0)
   const [youtubeVideoMode, setYoutubeVideoModeState] = useState(false)
   const [youtubeBridgeReady, setYoutubeBridgeReady] = useState(false)
@@ -392,7 +393,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setBuffering(true)
     const attempt = ++audioAttemptRef.current
     const source = audio.getAttribute?.('src') || audio.src
-    if (isPodcastAudioProxy(source, window.location.origin)) {
+    if (isPodcastAudioProxy(source, window.location.origin) || source === directPodcastSourceRef.current) {
       podcastHealthRef.current.start(performance.now(), audio.currentTime)
     }
     void audio.play().catch(playError => {
@@ -479,8 +480,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     flushListenProgress()
     if (youtubeModeRef.current) activeYoutubeBridge()?.pause()
     podcastHealthRef.current.reset()
+    directPodcastSourceRef.current = null
     audioAttemptRef.current++
     audio.pause()
+    audio.crossOrigin = 'anonymous'
     listenPositionRef.current = null
     listenPendingRef.current = 0
 
@@ -715,13 +718,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setPlaying(true)
       setError(null)
-      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' ? null : prev)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' || prev === '代理连接失败，正在尝试节目源直连…' ? null : prev)
       updateCachePolicy()
     }
     const onPlaying = () => {
       if (youtubeModeRef.current) return
       setBuffering(false)
-      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' ? null : prev)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' || prev === '代理连接失败，正在尝试节目源直连…' ? null : prev)
       updateCachePolicy()
     }
     const onPause = () => {
@@ -743,19 +746,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (youtubeModeRef.current) return
       listenPositionRef.current = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
       setBuffering(false)
-      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' ? null : prev)
+      setNotice(prev => prev === '正在重新获取 YouTube 音频流…' || prev === '正在重新连接播客音频…' || prev === '代理连接失败，正在尝试节目源直连…' ? null : prev)
       applyPendingSeek()
       updateCachePolicy()
     }
     const recoverPodcastAudio = (outcome: 'retry' | 'failed' | null) => {
       if (!outcome || youtubeModeRef.current) return false
       const rawSrc = audio.getAttribute?.('src') || audio.src || ''
-      if (!isPodcastAudioProxy(rawSrc, window.location.origin)) return false
+      if (!isPodcastAudioProxy(rawSrc, window.location.origin) && rawSrc !== directPodcastSourceRef.current) return false
       if (outcome === 'failed') {
         setNotice(null)
         setBuffering(false)
         setPlaying(false)
-        setError('播客音频长时间未能播放，请重试或检查网络')
+        setError('播客源暂时无法播放，请重试或检查网络')
         audioAttemptRef.current++
         audio.pause()
         return true
@@ -764,9 +767,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         ? audio.currentTime : pendingSeekRef.current
       if (resumePos !== null) pendingSeekRef.current = resumePos
       setError(null)
-      setNotice('正在重新连接播客音频…')
+      const direct = directPodcastAudioUrl(rawSrc, window.location.origin)
       audioAttemptRef.current++
-      audio.src = freshPodcastAudioUrl(rawSrc, window.location.origin, ++podcastFreshNonceRef.current)
+      if (direct) {
+        // Native media elements can play public HTTPS audio without a CORS-enabled fetch.
+        // The same original podcast selected by the user is used, never a third-party substitute.
+        directPodcastSourceRef.current = direct
+        audio.crossOrigin = null
+        audio.removeAttribute('crossorigin')
+        setNotice('代理连接失败，正在尝试节目源直连…')
+        audio.src = direct
+      } else {
+        setNotice('正在重新连接播客音频…')
+        audio.src = freshPodcastAudioUrl(rawSrc, window.location.origin, ++podcastFreshNonceRef.current)
+      }
       startPlayback()
       return true
     }
@@ -774,7 +788,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (youtubeModeRef.current) return
       const activeSlug = slugRef.current
       const rawSrc = audio.getAttribute?.('src') || audio.src || ''
-      if (isPodcastAudioProxy(rawSrc, window.location.origin) && recoverPodcastAudio(podcastHealthRef.current.failed())) return
+      if ((isPodcastAudioProxy(rawSrc, window.location.origin) || rawSrc === directPodcastSourceRef.current) && recoverPodcastAudio(podcastHealthRef.current.failed())) return
       if (activeSlug && rawSrc.includes('/api/youtube/audio') && ytAudioRetriedRef.current !== activeSlug) {
         ytAudioRetriedRef.current = activeSlug
         const resumePos = Number.isFinite(audio.currentTime) && audio.currentTime > 0
@@ -1046,8 +1060,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const shouldResume = !audio.paused
     pendingSeekRef.current = position
     podcastHealthRef.current.reset()
+    directPodcastSourceRef.current = null
     audioAttemptRef.current++
     audio.pause()
+    audio.crossOrigin = 'anonymous'
     const isProxy = source.startsWith('blob:') || source.startsWith('/api/podcasts/audio-proxy') || source.startsWith('/api/youtube/audio')
     const resolvedOffline = source.startsWith('blob:') ? null : offlineSourceForTalk(currentSlug, source, nextQuality)
     audio.src = resolvedOffline?.source ?? source

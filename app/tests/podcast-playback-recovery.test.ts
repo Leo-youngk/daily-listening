@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onRequestGet, onRequestHead } from '../functions/api/podcasts/audio-proxy'
-import { PODCAST_STALL_MS, PodcastPlaybackHealth, freshPodcastAudioUrl, isPodcastAudioProxy } from '../src/lib/podcast-playback-health'
+import { PODCAST_STALL_MS, PodcastPlaybackHealth, directPodcastAudioUrl, freshPodcastAudioUrl, isPodcastAudioProxy } from '../src/lib/podcast-playback-health'
 
 const origin = 'https://daily.example'
 const audio = 'https://cdn.example/audio.m4a'
@@ -49,6 +49,28 @@ describe('podcast streaming proxy', () => {
     expect(r.headers.get('cache-control')).toBe('no-store')
     expect(await r.text()).toBe('audio')
   })
+  it('reuses a validated redirect and falls back to the publisher if the CDN token expires', async () => {
+    const cdn = 'https://edge.example/media.m4a'
+    const stored = new Map<string, Response>()
+    const context = ctx()
+    const cache = {
+      async match(req: RequestInfo | URL) { return stored.get(String(req instanceof Request ? req.url : req))?.clone() },
+      async put(req: RequestInfo | URL, response: Response) { stored.set(String(req instanceof Request ? req.url : req), response.clone()) },
+    }
+    const make = () => ({ ...context, request: context.request.clone(), env: { ...context.env, CACHE: cache } })
+    const response = () => {
+      const result = new Response('audio', { headers: { 'Content-Type': 'audio/mp4' } })
+      Object.defineProperty(result, 'url', { value: cdn })
+      return result
+    }
+    const fetcher = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => response())
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockImplementationOnce(async () => response())
+    expect((await onRequestGet(make())).status).toBe(200)
+    expect((await onRequestGet(make())).status).toBe(200)
+    expect(fetcher.mock.calls.map(c => c[0])).toEqual([audio, cdn, audio])
+  })
   it('rejects malformed 206 and preserves the upstream 429 retry delay', async () => {
     const fetcher = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('audio', { status: 206, headers: { 'Content-Type': 'audio/mp4' } }))
@@ -89,5 +111,10 @@ describe('podcast playback recovery', () => {
     expect(new URL(fresh, origin).searchParams.get('fresh')).toBe('1')
     expect(isPodcastAudioProxy('https://evil.example/api/podcasts/audio-proxy', origin)).toBe(false)
     expect(freshPodcastAudioUrl('/api/youtube/audio?id=123', origin, 4)).toBe('/api/youtube/audio?id=123')
+    expect(directPodcastAudioUrl(route, origin)).toBe(audio)
+    for (const url of ['http://cdn.example/a.m4a', 'https://127.0.0.1/a.m4a', 'https://[::1]/a.m4a', 'https://host.local/a.m4a', 'https://user:pass@cdn.example/a.m4a', 'https://cdn.example:8443/a.m4a']) {
+      expect(directPodcastAudioUrl('/api/podcasts/audio-proxy?url=' + encodeURIComponent(url), origin)).toBeNull()
+    }
+    expect(directPodcastAudioUrl('/api/youtube/audio?id=123', origin)).toBeNull()
   })
 })

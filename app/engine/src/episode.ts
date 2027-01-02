@@ -1138,13 +1138,16 @@ export class EpisodeEngine extends DurableObject<Env> {
   private async advanceAsr(episode: EpisodeMeta) {
     let map = this.meta<AudioMap | null>('mp3', null)
     if (!map) {
-      // Reopen old MP3-only terminal failures exactly once, without deleting imported episodes or captions.
-      if (this.meta<number>('asrProbeVersion', 0) < 2) {
+      // Reopen legacy format failures once (v2); v3 also retries old terminal host failures
+      // now that validated redirect targets can be refreshed. Never delete imported captions.
+      const probeVersion = this.meta<number>('asrProbeVersion', 0)
+      if (probeVersion < 3) {
         const previous = this.job('asr_probe')
-        if (previous?.status === 'failed' && ['unsupported_format', 'range_unsupported'].includes(previous.error ?? '')) {
+        if (previous?.status === 'failed' && (previous.error === 'source_error'
+          || (probeVersion < 2 && ['unsupported_format', 'range_unsupported'].includes(previous.error ?? '')))) {
           this.putJob('asr_probe', 'asr_probe', { status: 'queued', attempts: 0, next_at: Date.now(), error: null })
         }
-        this.setMeta('asrProbeVersion', 2)
+        this.setMeta('asrProbeVersion', 3)
       }
       const probe = this.job('asr_probe') ?? (this.putJob('asr_probe', 'asr_probe', { status: 'queued' }), this.job('asr_probe')!)
       if (probe.status !== 'queued' || probe.next_at > Date.now()) return
@@ -1852,6 +1855,11 @@ export class EpisodeEngine extends DurableObject<Env> {
       // Each window is persisted as soon as it is recognized.
       await this.acceptTrack({ src: 'asr', provider: 'whisper', cues: result.cues, wholeTrack: false, timed: true, range: window }, episode.durationSec || map.durationSec)
       this.sql.exec("UPDATE asr SET status = 'done', audio_sec = ? WHERE start = ?", result.audioSec, window.start)
+      if (map.kind === 'container') {
+        const current = this.meta<AudioMap | null>('mp3', null)
+        if (current?.kind === 'container' && current.fileSize === map.fileSize && current.etag === map.etag
+          && current.url !== result.resolvedUrl) this.setMeta('mp3', { ...current, url: result.resolvedUrl })
+      }
       await this.gateStub().adjust(budgetScope, result.audioSec - seconds).catch(() => 0)
     } catch (error) {
       const err = error instanceof AsrError ? error : new AsrError('model_error', true)

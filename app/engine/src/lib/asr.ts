@@ -38,6 +38,8 @@ export interface ContainerMap {
   durationSec: number
   fileSize?: number
   etag?: string
+  /** A validated final CDN URL; re-resolve the original enclosure when it expires. */
+  url?: string
 }
 export type AudioMap = Mp3Map | ContainerMap
 type AudioFetcher = (url: string, init: RequestInit) => Promise<Response>
@@ -205,6 +207,7 @@ async function readBounded(response: Response, limit: number): Promise<Uint8Arra
 function openContainer(url: string, fetcher: AudioFetcher, expected?: ContainerMap) {
   let etag = expected?.etag
   let fileSize = expected?.fileSize
+  let resolvedUrl = expected?.url
   let requests = 0
   let bytesRead = 0
   let failure: AsrError | undefined
@@ -227,9 +230,26 @@ function openContainer(url: string, fetcher: AudioFetcher, expected?: ContainerM
       getRetryDelay: (attempts) => !failure && attempts < 2 ? 0.2 : null,
       handleUnhandledError: () => {},
       fetchFn: async (resource, init) => {
-        if (++requests > 32) return fail('source_error', true)
         const requestUrl = typeof resource === 'string' ? resource : resource instanceof URL ? resource.href : resource.url
-        const response = await fetcher(requestUrl, init ?? {})
+        const get = async (target: string) => {
+          if (++requests > 32) return fail('source_error', true)
+          return fetcher(target, init ?? {})
+        }
+        let response: Response | undefined
+        if (resolvedUrl && resolvedUrl !== requestUrl) {
+          try {
+            response = await get(resolvedUrl)
+            if (![200, 206, 416].includes(response.status)) {
+              await response.body?.cancel().catch(() => {})
+              response = undefined
+            }
+          } catch (error) {
+            if (init?.signal?.aborted || error instanceof AsrError) throw error
+          }
+          if (!response) resolvedUrl = undefined
+        }
+        response ??= await get(requestUrl)
+        if (response.url && response.url !== requestUrl && [200, 206].includes(response.status)) resolvedUrl = response.url
         const reject = async (code: AsrError['code'], retryable = false): Promise<never> => {
           await response.body?.cancel().catch(() => {})
           return fail(code, retryable)
@@ -286,7 +306,7 @@ function openContainer(url: string, fetcher: AudioFetcher, expected?: ContainerM
   })
   return {
     input,
-    identity: () => ({ etag, fileSize }),
+    identity: () => ({ etag, fileSize, url: resolvedUrl }),
     error: (error: unknown) => failure ?? (error instanceof AsrError ? error :
       new AsrError(/unsupported|format|codec/i.test(String(error)) ? 'unsupported_format' : 'source_error',
         !/unsupported|format|codec/i.test(String(error)))),
@@ -338,7 +358,7 @@ async function containerClip(url: string, map: ContainerMap, from: number, to: n
     if (end < to - 1.5) throw new AsrError('source_error', true)
     await output.finalize()
     if (!target.buffer || target.buffer.byteLength > MAX_CLIP_BYTES) throw new AsrError('unsupported_format')
-    return { clip: new Uint8Array(target.buffer), clipStart: start, seconds: end - start }
+    return { clip: new Uint8Array(target.buffer), clipStart: start, seconds: end - start, resolvedUrl: media.identity().url }
   } catch (error) { throw media.error(error) } finally { media.input.dispose() }
 }
 
@@ -358,12 +378,12 @@ export async function recognizeWindow(
   window: CoverageInterval,
   ai: AiBinding,
   fetcher: (url: string, init: RequestInit) => Promise<Response>,
-): Promise<{ cues: RawCue[]; start: number; end: number; audioSec: number }> {
+): Promise<{ cues: RawCue[]; start: number; end: number; audioSec: number; resolvedUrl?: string }> {
   const from = Math.max(0, window.start - (window.start > 0 ? OVERLAP_SEC : 0))
   const to = Math.min(map.durationSec, window.end + OVERLAP_SEC)
-  let clip: Uint8Array, clipStart: number, seconds: number
+  let clip: Uint8Array, clipStart: number, seconds: number, resolvedUrl: string | undefined
   if (map.kind === 'container') {
-    ({ clip, clipStart, seconds } = await containerClip(url, map, from, to, fetcher))
+    ({ clip, clipStart, seconds, resolvedUrl } = await containerClip(url, map, from, to, fetcher))
   } else {
     const b0 = Math.max(map.audioStart, byteForTime(map, from) - 2_048)
     const b1 = Math.min(map.totalBytes - 1, byteForTime(map, to) + 2_048)
@@ -417,5 +437,5 @@ export async function recognizeWindow(
     if (mid < window.start || mid > window.end) continue
     cues.push({ start, end, text })
   }
-  return { cues, start: window.start, end: window.end, audioSec: seconds }
+  return { cues, start: window.start, end: window.end, audioSec: seconds, resolvedUrl }
 }

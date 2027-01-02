@@ -6,7 +6,7 @@
  * - 继承 SSRF 公共地址校验与逐跳重定向检查。
  */
 import type { CfPagesContext } from '../../_lib/cf-ai'
-import { fetchPublicHttpUrl, overEdgeRateLimit } from '../../_lib/cf-ai'
+import { fetchPublicHttpUrl, getEdgeCache, overEdgeRateLimit } from '../../_lib/cf-ai'
 
 const SAFE_AUDIO_MIME_PREFIXES = ['audio/']
 const SAFE_AUDIO_EXACT_MIMES = new Set([
@@ -61,18 +61,18 @@ function validPartialRange(value: string | null, requested: string | null, lengt
 }
 
 // Stop waiting for upstream headers, but never time out a healthy playing body.
-async function fetchAudioHeaders(url: string, request: Request, headers: Headers, env: CfPagesContext['env'], isHead: boolean, fresh: boolean) {
+async function fetchAudioHeaders(url: string, request: Request, headers: Headers, env: CfPagesContext['env'], isHead: boolean, fresh: boolean, cachedTarget?: string) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const deadline = new AbortController()
     const timer = setTimeout(() => deadline.abort(), attempt ? 12_000 : 8_000)
     try {
-      const response = await fetchPublicHttpUrl(url, {
+      const response = await fetchPublicHttpUrl(attempt === 0 && cachedTarget ? cachedTarget : url, {
         method: isHead ? 'HEAD' : 'GET',
         headers,
         signal: AbortSignal.any([request.signal, deadline.signal]),
         ...(fresh ? { cache: 'no-store' } : {}),
       }, env, 10)
-      if (attempt === 0 && [408, 500, 502, 503, 504].includes(response.status) && !response.headers.has('retry-after')) {
+      if (attempt === 0 && ([408, 500, 502, 503, 504].includes(response.status) || (cachedTarget && [400, 401, 403, 404, 410].includes(response.status))) && !response.headers.has('retry-after')) {
         await response.body?.cancel().catch(() => {})
         continue
       }
@@ -107,10 +107,20 @@ async function proxyAudio(context: CfPagesContext, isHead: boolean): Promise<Res
     if (range) headers.set('Range', range)
     const ifRange = request.headers.get('if-range')
     if (range && ifRange) headers.set('If-Range', ifRange)
-    const fresh = new URL(request.url).searchParams.get('fresh') === '1'
+    const parsedRequest = new URL(request.url)
+    const fresh = parsedRequest.searchParams.get('fresh') === '1'
+    const cache = rawUrl.length <= 2048 ? getEdgeCache(context.env) : null
+    const cacheKey = cache ? new Request(new URL('/__dtl_audio_target/v1/' + encodeURIComponent(rawUrl), parsedRequest.origin)) : null
+    let cachedTarget: string | undefined
+    if (cache && cacheKey && !fresh) {
+      try {
+        const stored = await cache.match(cacheKey)
+        if (stored) cachedTarget = (await stored.json() as { url?: string }).url
+      } catch { /* optional accelerator; publisher URL remains authoritative */ }
+    }
 
     // Podcast analytics chains (podtrac → pdst → … → CDN) can take 6+ redirects; each hop is still checked.
-    const upstream = await fetchAudioHeaders(rawUrl, request, headers, context.env, isHead, fresh)
+    const upstream = await fetchAudioHeaders(rawUrl, request, headers, context.env, isHead, fresh, cachedTarget)
 
     const upstreamType = upstream.headers.get('content-type')
     if (upstream.ok && !isAllowedProxiedAudioMime(upstreamType)) {
@@ -141,6 +151,14 @@ async function proxyAudio(context: CfPagesContext, isHead: boolean): Promise<Res
       if (upstream.status === 206 && !outHeaders.has('accept-ranges')) outHeaders.set('Accept-Ranges', 'bytes')
       if (range && !ifRange && upstream.status === 200) outHeaders.delete('Accept-Ranges')
       outHeaders.set('Cache-Control', fresh ? 'no-store' : 'public, max-age=86400')
+      // Safari may make multiple tiny Range requests. Reuse a recently validated redirect
+      // target rather than repeating the publisher's tracking chain on every read. An
+      // expired target falls back to the original enclosure; every hop is still checked.
+      if (cache && cacheKey && upstream.url && upstream.url !== rawUrl && !/private|no-store/i.test(upstream.headers.get('cache-control') ?? '')) {
+        context.waitUntil(cache.put(cacheKey, new Response(JSON.stringify({ url: upstream.url }), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' },
+        })).catch(() => {}))
+      }
     } else {
       await upstream.body?.cancel().catch(() => {})
       if (upstream.status === 416 && /^bytes \*\/\d+$/i.test(rawContentRange ?? '')) {
