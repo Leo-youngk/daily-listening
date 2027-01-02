@@ -71,6 +71,85 @@ describe('podcast streaming proxy', () => {
     expect((await onRequestGet(make())).status).toBe(200)
     expect(fetcher.mock.calls.map(c => c[0])).toEqual([audio, cdn, audio])
   })
+  it('retries the last verified redirect hop instead of repeating a slow tracker chain', async () => {
+    const middle = 'https://tracking.example/go'
+    const final = 'https://edge.example/stream.m4a'
+    const fetcher = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: middle } }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: final } }))
+      .mockRejectedValueOnce(new Error('upstream timeout'))
+      .mockResolvedValueOnce(new Response('ok', { status: 206, headers: {
+        'Content-Type': 'audio/mp4', 'Content-Range': 'bytes 0-1/20', 'Content-Length': '2',
+      } }))
+    const checked: string[] = []
+    const context = ctx('GET', { Range: 'bytes=0-1' })
+    const result = await onRequestGet({ ...context, env: { ...context.env, CHECK_PUBLIC_URL: async url => { checked.push(url.href) } } })
+    expect(result.status).toBe(206)
+    expect(await result.text()).toBe('ok')
+    expect(fetcher.mock.calls.map(c => c[0])).toEqual([audio, middle, final, final])
+    expect(checked).toEqual([audio, middle, final, final])
+  })
+  it('caches only exact bounded public ranges; fresh, conditional, other and unbounded ranges bypass the cache', async () => {
+    const stored = new Map<string, Response>()
+    const make = (range: string, more: HeadersInit = {}, suffix = '') => {
+      const jobs: Promise<unknown>[] = []
+      const context = ctx('GET', { Range: range, ...more }, route + suffix)
+      return {
+        ...context, jobs, waitUntil: (p: Promise<unknown>) => jobs.push(p),
+        env: { ...context.env, CACHE: {
+          async match(req: RequestInfo | URL) { return stored.get(String(req instanceof Request ? req.url : req))?.clone() },
+          async put(req: RequestInfo | URL, response: Response) { stored.set(String(req instanceof Request ? req.url : req), response.clone()) },
+        } },
+      }
+    }
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const range = new Headers(init?.headers).get('range')
+      const start = Number(/^bytes=(\d+)/.exec(range ?? '')?.[1] ?? '0')
+      return new Response('ab', { status: 206, headers: {
+        'Content-Type': 'audio/mp4', 'Content-Range': `bytes ${start}-${start+1}/100000`, 'Content-Length': '2',
+        'Cache-Control': 'public, max-age=120', 'ETag': '"episode-v1"',
+      } })
+    })
+    const first = make('bytes=0-1')
+    expect(await (await onRequestGet(first)).text()).toBe('ab')
+    await Promise.all(first.jobs)
+    const hit = await onRequestGet(make('bytes=0-1'))
+    expect(hit.status).toBe(206)
+    expect(hit.headers.get('content-range')).toBe('bytes 0-1/100000')
+    expect(hit.headers.get('etag')).toBe('"episode-v1"')
+    expect(hit.headers.get('server-timing')).toContain('edge-hit')
+    expect(await hit.text()).toBe('ab')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    for (const request of [make('bytes=0-1', {}, '&fresh=1'), make('bytes=0-1', { 'If-Range': '"other"' }), make('bytes=2-3'), make('bytes=0-')]) {
+      await (await onRequestGet(request)).text()
+      await Promise.all(request.jobs)
+    }
+    expect(fetcher).toHaveBeenCalledTimes(5)
+    expect([...stored.keys()].filter(key => key.includes('__dtl_audio_probe')).length).toBe(2)
+  })
+  it('does not store a private response or falsely cache a truncated range', async () => {
+    const cache = { match: vi.fn(async () => undefined), put: vi.fn(async () => {}) }
+    const make = () => {
+      const jobs: Promise<unknown>[] = []
+      const context = ctx('GET', { Range: 'bytes=0-1' })
+      return { ...context, env: { ...context.env, CACHE: cache }, waitUntil: (p: Promise<unknown>) => jobs.push(p), jobs }
+    }
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('ab', { status: 206, headers: {
+        'Content-Type': 'audio/mp4', 'Content-Range': 'bytes 0-1/20', 'Content-Length': '2', 'Cache-Control': 'private',
+      } }))
+      .mockResolvedValueOnce(new Response('a', { status: 206, headers: {
+        'Content-Type': 'audio/mp4', 'Content-Range': 'bytes 0-1/20', 'Content-Length': '2',
+      } }))
+    for (let i = 0; i < 2; i++) {
+      const request = make()
+      const response = await onRequestGet(request)
+      if (i === 0) expect(response.headers.get('cache-control')).toBe('no-store')
+      await response.text()
+      await Promise.all(request.jobs)
+    }
+    expect(cache.put).not.toHaveBeenCalled()
+  })
   it('rejects malformed 206 and preserves the upstream 429 retry delay', async () => {
     const fetcher = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('audio', { status: 206, headers: { 'Content-Type': 'audio/mp4' } }))

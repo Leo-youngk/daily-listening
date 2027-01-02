@@ -139,10 +139,11 @@ export function assertPublicHttpUrl(rawUrl: string): URL {
 }
 
 /** Validate every hop; automatic redirects would bypass the initial address check. */
-export async function fetchPublicHttpUrl(rawUrl: string, init: RequestInit = {}, env?: Pick<CfEnv, 'CHECK_PUBLIC_URL'>, maxHops = 5): Promise<Response> {
+export async function fetchPublicHttpUrl(rawUrl: string, init: RequestInit = {}, env?: Pick<CfEnv, 'CHECK_PUBLIC_URL'>, maxHops = 5, onValidatedHop?: (url: string) => void): Promise<Response> {
   let url = assertPublicHttpUrl(rawUrl)
   for (let hop = 0; hop <= maxHops; hop++) {
     await env?.CHECK_PUBLIC_URL?.(url)
+    onValidatedHop?.(url.toString())
     const response = await fetch(url.toString(), { ...init, redirect: 'manual' })
     const location = response.headers.get('location')
     if (![301, 302, 303, 307, 308].includes(response.status) || !location) return response
